@@ -26,7 +26,8 @@ test('membership, OAuth options, manual access, owner insights and protected Str
   };
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
-  const plan = { premium: false, status: 'none', owner: false };
+  const plan = { premium: false, status: 'none', owner: false, trialUsed: false };
+  const checkouts = [];
   let enabled = false;
   let refreshes = 0;
   await page.route(home + 'config.js', (route) =>
@@ -40,8 +41,9 @@ test('membership, OAuth options, manual access, owner insights and protected Str
     (route) => {
       const req = route.request(),
         url = new URL(req.url());
-      const reply = (value) =>
+      const reply = (value, status = 200) =>
         route.fulfill({
+          status,
           contentType: 'application/json',
           headers: {
             'access-control-allow-origin': new URL(home).origin,
@@ -84,6 +86,14 @@ test('membership, OAuth options, manual access, owner insights and protected Str
         Object.assign(plan, { owner: true, manual: false, premium: true, status: 'trialing' });
         return reply({ refreshed: true });
       }
+      if (url.pathname.endsWith('dayfold-billing') && req.postDataJSON().action === 'checkout') {
+        checkouts.push(req.postDataJSON().expectedTrial);
+        if (checkouts.length === 1) {
+          Object.assign(plan, { trialUsed: true, status: 'canceled' });
+          return reply({}, 409);
+        }
+        if (checkouts.length === 2) return reply({}, 422);
+      }
       if (url.pathname.endsWith('dayfold-billing'))
         return reply(
           req.postDataJSON().action === 'status'
@@ -114,7 +124,18 @@ test('membership, OAuth options, manual access, owner insights and protected Str
   await click('mb-refresh');
   await page.getByText('Review free trial').waitFor();
   await click('mb-checkout');
-  await page.locator('#modal .error').waitFor();
+  await page.getByText(/Your plan changed/).waitFor();
+  await page.getByText('Review subscription').waitFor();
+  await page.getByText(/Subscribe for US\$4.99 per month/).waitFor();
+  assert.equal(await page.getByText('Review free trial').count(), 0);
+  assert.deepEqual(checkouts, [true]);
+  assert.equal(page.url(), home);
+  await click('mb-checkout');
+  await page.getByText(/earlier checkout expires/).waitFor();
+  assert.deepEqual(checkouts, [true, false]);
+  await click('mb-checkout');
+  await page.getByText(/Could not open Stripe/).waitFor();
+  assert.deepEqual(checkouts, [true, false, false]);
   assert.equal(page.url(), home);
   assert.equal(refreshes, 0);
   Object.assign(plan, { owner: true, manual: true, premium: true, customer: true });

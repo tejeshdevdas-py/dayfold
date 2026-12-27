@@ -44,6 +44,8 @@ The shared endpoint verifies browser tokens against Supabase Auth and verifies S
 
 **Pause new subscriptions** by unsetting `DAYFOLD_CHECKOUT_MODE`. A missing, invalid or mismatched mode blocks new checkout requests at the server. Keep the Stripe credentials and public billing UI enabled for existing customers so they can open the portal, cancel or download invoices. Webhooks and refresh continue working. The public `billing` flag only controls visibility. If an open Checkout link also needs to be closed, [expire the existing session in Stripe](https://docs.stripe.com/api/checkout/sessions/expire).
 
+**Review changed terms** before checkout. Starting in 4.0.2, the client sends the trial eligibility shown to the user as the boolean `expectedTrial`. Only the server determines eligibility. If a webhook was missed and the offer changed, the function updates the saved membership and returns HTTP 409 so the user can review it again. HTTP 422 means an open checkout session has incompatible or unknown terms. Expire that session in Stripe or wait until it expires. Subscriptions to unrelated Stripe products do not consume the Dayfold trial.
+
 **Recover a missed webhook** with **Refresh access**. The signed-in `refresh` action reads the immutable Stripe customer binding for that session, fetches current subscription details and updates the database with the same revision checks used by webhooks. It never creates a Stripe customer, checkout session or payment. An unlinked account makes no Stripe request. When Stripe settings are incomplete, both `status` and `refresh` return `{ "enabled": false }` without calling remote services or returning account details.
 
 ## Optional provider login

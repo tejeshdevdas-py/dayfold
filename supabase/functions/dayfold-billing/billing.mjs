@@ -1,4 +1,4 @@
-// The only browser inputs are a verified session and a choice of action.
+// The browser may reject a changed offer but never choose its terms.
 // Stripe customer IDs, prices, return URLs and access decisions stay server-side.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
@@ -126,18 +126,20 @@ async function subscriptions(api, customer, config) {
       new_state: state,
       expires,
       canceling: !!(sub?.cancel_at_period_end || sub?.cancel_at),
-      used_trial: list.data.some((s) => s.status !== "incomplete_expired"),
+      used_trial: records.some((s) => s.status !== "incomplete_expired"),
     },
   };
 }
 
-async function reconcile(api, customer, config, initial) {
+async function reconcile(api, customer, config, initial, initialSnapshot) {
   for (let i = 0; i < 3; i++) {
     const account = i === 0 && initial
       ? initial
       : await api.rpc("account", { lookup_customer: customer });
     if (!account) return false; // Other Stripe products use this account too.
-    const { snapshot } = await subscriptions(api, customer, config);
+    const snapshot = i === 0 && initialSnapshot
+      ? initialSnapshot
+      : (await subscriptions(api, customer, config)).snapshot;
     if (
       await api.rpc("state", {
         customer_key: customer,
@@ -149,9 +151,9 @@ async function reconcile(api, customer, config, initial) {
   throw new Error();
 }
 
-async function checkout(api, user, config) {
+async function checkout(api, user, config, expectedTrial) {
   let account = await api.rpc("account", { user_key: user });
-  if (account.premium) return null;
+  if (account.premium || expectedTrial !== !account.trialUsed) return { status: 409 };
   if (!account.customer) {
     const customer = await api.stripe("customers", {}, "dayfold-customer-" + account.seed);
     if (!customerPattern.test(customer.id) || customer.livemode !== config.live) throw new Error();
@@ -159,20 +161,35 @@ async function checkout(api, user, config) {
   }
   const { customer, seed } = account;
   if (!customerPattern.test(customer)) throw new Error();
-  // Concurrent clicks use the same idempotency key. Resume open sessions, and
-  // start a new one only when the previous session is complete or expired.
+  // Read sessions before subscriptions so a checkout completed in between
+  // cannot cause a second subscription to be started.
   const sessions = await api.stripe("checkout/sessions?customer=" + customer + "&limit=1");
   const last = sessions.data[0];
   const { ongoing, snapshot } = await subscriptions(api, customer, config);
-  if (ongoing) return null;
+  if (ongoing || (!account.trialUsed && snapshot.used_trial)) {
+    // A missed webhook changed access or eligibility. Update the membership
+    // before asking the customer to review the current plan in a fresh dialog.
+    await reconcile(api, customer, config, account, snapshot);
+    return { status: 409 };
+  }
+  const trial = !account.trialUsed && !snapshot.used_trial;
+  if (account.premium || expectedTrial !== trial) return { status: 409 };
+  const trialDays = trial ? "14" : "0";
   if (last?.status === "open") {
-    if (last.client_reference_id !== seed || last.mode !== "subscription") throw new Error();
-    return last.url;
+    // Never hand out an older link if the offer was changed or is unknown.
+    if (
+      last.client_reference_id !== seed || last.mode !== "subscription" ||
+      last.customer !== customer || last.livemode !== config.live ||
+      last.metadata?.dayfold_price !== config.price || last.metadata?.dayfold_trial_days !== trialDays
+    ) return { status: 422 };
+    return { url: last.url };
   }
   const params = {
     mode: "subscription",
     customer,
     client_reference_id: seed,
+    "metadata[dayfold_price]": config.price,
+    "metadata[dayfold_trial_days]": trialDays,
     currency: "usd",
     "line_items[0][price]": config.price,
     "line_items[0][quantity]": "1",
@@ -181,13 +198,13 @@ async function checkout(api, user, config) {
     success_url: config.site,
     cancel_url: config.site,
   };
-  if (!account.trialUsed && !snapshot.used_trial) params["subscription_data[trial_period_days]"] = "14";
+  if (trial) params["subscription_data[trial_period_days]"] = trialDays;
   const result = await api.stripe(
     "checkout/sessions",
     params,
     "dayfold-checkout-" + seed + "-" + (last?.id || "first"),
   );
-  return result.url;
+  return { url: result.url };
 }
 
 export async function run(req, env, send = fetch) {
@@ -234,9 +251,9 @@ export async function run(req, env, send = fetch) {
       }
       return reply({ received: true });
     }
-    let action;
+    let action, expectedTrial;
     try {
-      action = JSON.parse((await body(req, 1024)).toString("utf8")).action;
+      ({ action, expectedTrial } = JSON.parse((await body(req, 1024)).toString("utf8")));
     } catch {
       return fail(400);
     }
@@ -247,6 +264,7 @@ export async function run(req, env, send = fetch) {
       return fail(503);
     }
     if (action === "checkout" && !enabled) return fail(503);
+    if (action === "checkout" && typeof expectedTrial !== "boolean") return fail(400);
     const api = services(env, send, config);
     const user = await api.auth(req.headers.get("authorization")).catch(() => null);
     if (!user) return fail(401);
@@ -264,11 +282,12 @@ export async function run(req, env, send = fetch) {
       url = (await api.stripe("billing_portal/sessions", { customer, return_url: site })).url;
     } else {
       const item = await api.stripe("prices/" + price);
-      const available = !!item.active && offer(item, config);
+      const available = !!item.active && offer(item, config) && item.recurring.trial_period_days == null;
       if (action === "status") return reply({ enabled: available, portal: true });
       if (!available) return fail(503);
-      url = await checkout(api, user, config);
-      if (!url) return fail(409);
+      const session = await checkout(api, user, config, expectedTrial);
+      if (session.status) return fail(session.status);
+      url = session.url;
     }
     const origin = action === "portal" ? "https://billing.stripe.com" : "https://checkout.stripe.com";
     if (new URL(url).origin !== origin) return fail(502);

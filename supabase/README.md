@@ -2,9 +2,15 @@
 
 Local planning works without a server. Use your own hosted Supabase project for sign-in and Premium cloud sync. Add the optional worker for Premium reminders while the app is closed. Run CLI commands from the **repository root**.
 
-## Upgrade from Dayfold 3
+## Upgrade to 4.0.2
 
-Back up the database and verify the three earlier migrations are present. Apply only the new [live updates](migrations/20261227000003_live.sql), [shared projects](migrations/20261227000004_sharing.sql) and [membership](migrations/20261227000005_membership.sql) files, in that order. On a manually managed database, use one transaction in the SQL editor. On a CLI-managed database, review the dry run below. Do not replay the earlier files. The upgrade preserves existing manual grants, planner data and push subscriptions.
+Back up the database before upgrading. Projects running 4.0.0 or 4.0.1 with migrations 00 through 05 already installed need only the [reminder privacy migration](migrations/20261227000006_reminder_privacy.sql). Run it once in a transaction. The new trigger invalidates an outstanding delivery claim when its title changes, including when a user enables encrypted sync. A worker that already passed its final eligibility check may still deliver its in-flight notification. Completed reminders stay completed.
+
+If you use billing, publish the new web client and redeploy both [billing files](functions/dayfold-billing) together. The server requires the client to confirm whether the displayed offer includes a trial. Close old tabs and reopen the planner before checking out.
+
+### Upgrade from Dayfold 3
+
+Verify the three earlier migrations are present. Apply [live updates](migrations/20261227000003_live.sql), [shared projects](migrations/20261227000004_sharing.sql), [membership](migrations/20261227000005_membership.sql) and [reminder privacy](migrations/20261227000006_reminder_privacy.sql) in that order. On a manually managed database, use one transaction in the SQL editor. On a CLI-managed database, review the dry run below. Do not replay the earlier files. The upgrade preserves existing manual grants, planner data and push subscriptions.
 
 Check that the publication `supabase_realtime` includes `public.dayfold_changes` and row-level security is on. Only authenticated users can subscribe to their own revision numbers. Set `realtime: true` in the public deployment configuration to enable the live channel. Existing polling continues during connection failures. Reopen the app on all devices and check **Settings → Privacy & history**. Exercise an edit on two isolated test devices. Verify that sign-out clears the account copy and that a recent delivery still succeeds. The existing Cron job and reminder worker are reused.
 

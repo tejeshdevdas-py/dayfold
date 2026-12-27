@@ -45,9 +45,10 @@
       const subscription = ['active', 'trialing', 'past_due', 'incomplete', 'unpaid', 'paused'].includes(
         info.status,
       );
-      const trial = !info.trialUsed;
+      const trial = info.trialUsed === false;
       const actions = [];
       const lines = [];
+      if (billing.changed) lines.push('Your plan changed. Review the updated details before continuing.');
       if (info.manual)
         lines.push(
           info.manualUntil
@@ -98,7 +99,7 @@
         <div class="actions">${btn('account', 'Account')}${btn('mb-refresh', 'Refresh access')}
         ${info.owner ? btn('mb-admin', 'Owner dashboard') : ''}</div></section>`;
     }
-    async function open(refreshFailed = false) {
+    async function open(refreshFailed = false, changed = false) {
       const token = begin('Plan & billing');
       if (!token.id) {
         token.node.innerHTML = `<h3>Free on this device</h3>
@@ -118,6 +119,7 @@
         const info = await ctx.rpc('dayfold_membership', {});
         if (!current(token)) return;
         token.customer = !!info.customer;
+        token.expectedTrial = info.trialUsed === false;
         if (!account.billing) {
           token.node.innerHTML = plan(info, {});
           return;
@@ -125,7 +127,7 @@
         token.node.innerHTML = plan(info, { pending: true });
         const billing = await ctx.cloud.invoke('dayfold-billing', { action: 'status' }).catch(() => ({}));
         if (current(token)) {
-          token.node.innerHTML = plan(info, billing || {});
+          token.node.innerHTML = plan(info, { ...billing, changed });
           if (refreshFailed === true) {
             ctx.report(new Error('Could not confirm your latest Stripe status. Showing the last saved access.'));
           }
@@ -199,16 +201,22 @@
       if (!['mb-checkout', 'mb-portal'].includes(name) || token.working) return;
       token.working = true;
       el.disabled = true;
+      const portal = name === 'mb-portal';
       try {
-        const portal = name === 'mb-portal';
-        const { url } = await ctx.cloud.invoke('dayfold-billing', { action: portal ? 'portal' : 'checkout' });
+        const request = portal ? { action: 'portal' } : { action: 'checkout', expectedTrial: token.expectedTrial };
+        const { url } = await ctx.cloud.invoke('dayfold-billing', request);
         if (!current(token)) return;
         const target = new URL(url);
         const expected = portal ? 'https://billing.stripe.com' : 'https://checkout.stripe.com';
         if (target.origin !== expected || target.username || target.password) throw new Error();
         location.assign(target.href);
-      } catch {
-        if (current(token)) ctx.report(new Error('Could not open Stripe. Refresh your plan and try again.'));
+      } catch (error) {
+        if (!current(token)) return;
+        if (!portal && error?.status === 409) return open(false, true);
+        const message = !portal && error?.status === 422
+          ? 'An earlier checkout has different terms. Try again after the earlier checkout expires.'
+          : 'Could not open Stripe. Refresh your plan and try again.';
+        ctx.report(new Error(message));
       } finally {
         el.disabled = false;
         token.working = false;

@@ -99,7 +99,9 @@ function fixture() {
       send,
     );
   f.click = (action, data = {}, headers = {}) =>
-    request(JSON.stringify({ action, ...data }), { origin, authorization: 'Bearer verified', ...headers });
+    request(JSON.stringify({
+      action, ...(action === 'checkout' ? { expectedTrial: true } : {}), ...data,
+    }), { origin, authorization: 'Bearer verified', ...headers });
   f.event = ({
     customer = 'cus_Saved',
     timestamp = now(),
@@ -222,6 +224,8 @@ test('checkout binds a server-created customer and a single 14-day trial, then o
   const checkout = f.calls.at(-1);
   assert.equal(checkout.headers['Idempotency-Key'], 'dayfold-checkout-seed-first');
   assert.equal(checkout.data['subscription_data[trial_period_days]'], '14');
+  assert.equal(checkout.data['metadata[dayfold_trial_days]'], '14');
+  assert.equal(checkout.data['metadata[dayfold_price]'], f.price.id);
   assert.equal(checkout.data['line_items[0][price]'], f.price.id);
   assert.equal(checkout.data.success_url, f.env.DAYFOLD_SITE_URL);
   assert.equal(checkout.data.customer, 'cus_Saved');
@@ -232,6 +236,9 @@ test('checkout binds a server-created customer and a single 14-day trial, then o
       status: 'open',
       client_reference_id: 'seed',
       mode: 'subscription',
+      customer: 'cus_Saved',
+      livemode: false,
+      metadata: { dayfold_trial_days: '14', dayfold_price: f.price.id },
       url: 'https://checkout.stripe.com/continue',
     },
   ];
@@ -240,10 +247,92 @@ test('checkout binds a server-created customer and a single 14-day trial, then o
   f.plans = [f.sub];
   assert.equal((await f.click('checkout')).status, 409);
   f.sub.status = 'canceled';
-  assert.equal((await f.click('checkout')).status, 200);
+  assert.equal((await f.click('checkout', { expectedTrial: false })).status, 200);
   assert.equal(f.calls.at(-1).data['subscription_data[trial_period_days]'], undefined);
+  assert.equal(f.calls.at(-1).data['metadata[dayfold_trial_days]'], '0');
   assert.equal((await f.click('portal', injected)).status, 200);
   assert.deepEqual(f.calls.at(-1).data, { customer: 'cus_Saved', return_url: f.env.DAYFOLD_SITE_URL });
+});
+
+test('only Dayfold subscriptions consume the trial, including during reconciliation', async () => {
+  const f = fixture();
+  f.account.customer = 'cus_Saved';
+  f.plans = [
+    { ...f.sub, items: { data: [{ price: { ...f.price, id: 'price_Elsewhere' }, quantity: 1 }] } },
+    { ...f.sub, status: 'incomplete_expired' },
+  ];
+  assert.equal((await f.event()).status, 200);
+  assert.equal(f.states[0].used_trial, false);
+  assert.equal((await f.click('checkout')).status, 200);
+  assert.equal(f.calls.at(-1).data['subscription_data[trial_period_days]'], '14');
+});
+
+test('a checkout price cannot impose its own trial period', async () => {
+  const f = fixture();
+  f.price.recurring.trial_period_days = 365;
+  assert.deepEqual(await (await f.click('status')).json(), { enabled: false, portal: true });
+  assert.equal((await f.click('checkout')).status, 503);
+  assert.ok(!f.calls.some((c) => c.pathname === '/v1/customers'));
+  f.price.recurring.trial_period_days = null;
+  assert.equal((await f.click('checkout')).status, 200);
+});
+
+test('an explicit expectation can only veto an offer, never grant or remove a trial', async () => {
+  const f = fixture();
+  for (const expectedTrial of [undefined, 'true', 1, null]) {
+    assert.equal((await f.click('checkout', { expectedTrial })).status, 400);
+  }
+  assert.equal((await f.click('checkout', { expectedTrial: false })).status, 409);
+  assert.ok(!f.calls.some((c) => c.pathname === '/v1/customers'));
+  f.account.customer = 'cus_Saved';
+  f.account.trialUsed = true;
+  assert.equal((await f.click('checkout', { expectedTrial: true })).status, 409);
+  assert.ok(!f.calls.some((c) => c.pathname === '/v1/checkout/sessions' && c.method === 'POST'));
+});
+
+test('a missed cancellation updates membership and requires reviewing paid terms before checkout', async () => {
+  const f = fixture();
+  f.account.customer = 'cus_Saved';
+  f.plans = [{ ...f.sub, status: 'canceled' }];
+  const changed = await f.click('checkout');
+  assert.equal(changed.status, 409);
+  assert.equal((await changed.json()).url, undefined);
+  assert.equal(f.states.at(-1).new_state, 'canceled');
+  assert.equal(f.account.trialUsed, true);
+  assert.ok(!f.calls.some((c) => c.pathname === '/v1/checkout/sessions' && c.method === 'POST'));
+  const retry = await f.click('checkout', { expectedTrial: false });
+  assert.equal(retry.status, 200);
+  assert.equal(f.calls.at(-1).data['subscription_data[trial_period_days]'], undefined);
+});
+
+test('resume requires a verified session binding and the same price and trial as reviewed', async () => {
+  for (const expectedTrial of [true, false]) {
+    const f = fixture();
+    f.account.customer = 'cus_Saved';
+    f.account.trialUsed = !expectedTrial;
+    const metadata = { dayfold_trial_days: expectedTrial ? '14' : '0', dayfold_price: f.price.id };
+    const session = {
+      status: 'open', mode: 'subscription', client_reference_id: 'seed',
+      customer: 'cus_Saved', livemode: false, metadata, url: 'https://checkout.stripe.com/continue',
+    };
+    for (const difference of [
+      { metadata: null },
+      { metadata: { ...metadata, dayfold_trial_days: expectedTrial ? '0' : '14' } },
+      { metadata: { ...metadata, dayfold_price: 'price_Old' } },
+      { customer: 'cus_Different' },
+      { client_reference_id: 'someone-else' },
+      { livemode: true },
+      { mode: 'payment' },
+    ]) {
+      f.sessions = [{ ...session, ...difference }];
+      const response = await f.click('checkout', { expectedTrial });
+      assert.equal(response.status, 422);
+      assert.equal((await response.json()).url, undefined);
+    }
+    f.sessions = [session];
+    assert.equal((await (await f.click('checkout', { expectedTrial })).json()).url, session.url);
+    assert.ok(!f.calls.some((c) => c.pathname === '/v1/checkout/sessions' && c.method === 'POST'));
+  }
 });
 
 test('an incorrect price, interval, quantity scheme, currency or mode fails before Checkout', async () => {

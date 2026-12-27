@@ -112,6 +112,42 @@ begin
 end
 $$;
 
+-- A worker may have fetched an unmasked title before the user turned on
+-- encrypted sync. Exercise the same RPCs and role transitions as the worker.
+savepoint reminder_privacy;
+set local role service_role;
+select set_config('test.old_lease', (select lease::text from public.dayfold_claim()), true);
+set local role authenticated;
+select pg_temp.check_that(public.dayfold_seal(1, jsonb_build_object(
+  'version',4,'salt',repeat('A',22),'iv',repeat('B',16),'body',repeat('C',24),
+  'tasks',jsonb_build_array((public.dayfold_read()#>'{planner,tasks,0}') ||
+    '{"title":"Dayfold reminder"}'::jsonb)
+)) = '{"ok":true,"revision":2}', 'mask queued task title');
+set local role service_role;
+do $$
+declare
+  old_lease uuid := current_setting('test.old_lease')::uuid;
+  replacement record;
+begin
+  perform pg_temp.check_that(public.dayfold_eligible(array[old_lease]) = '[]', 'old title ineligible');
+  select * into strict replacement from public.dayfold_claim();
+  perform pg_temp.check_that(replacement.lease <> old_lease and
+    replacement.payload->>'title' = 'Dayfold reminder', 'replacement uses masked title');
+  perform pg_temp.check_that(not exists(select from public.dayfold_claim()), 'only one replacement');
+  perform public.dayfold_finish(jsonb_build_array(jsonb_build_object('lease',old_lease,'outcome','expired')));
+  perform pg_temp.check_that(public.dayfold_eligible(array[replacement.lease]) =
+    jsonb_build_array(replacement.lease), 'stale acknowledgement leaves replacement eligible');
+  perform public.dayfold_finish(jsonb_build_array(jsonb_build_object('lease',replacement.lease,'outcome','sent')));
+end
+$$;
+reset role;
+update dayfold_private.deliveries set title = 'Changed after delivery' where task_id = 'task';
+select pg_temp.check_that((select available_at is null and lease is null and attempts = 1
+  from dayfold_private.deliveries where task_id = 'task'), 'completed delivery stays terminal');
+select pg_temp.check_that((select sent = 1 and expired = 0 from dayfold_private.delivery_totals
+  where day = (statement_timestamp() at time zone 'UTC')::date), 'only valid acknowledgements counted');
+rollback to reminder_privacy;
+
 set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}';
 select pg_temp.check_that(public.dayfold_premium(), 'time-limited grant');
 select pg_temp.check_that(public.dayfold_export() is null, 'other backup hidden');
@@ -164,6 +200,33 @@ begin
   perform public.dayfold_finish(jsonb_build_array(jsonb_build_object('lease',job.lease,'outcome','expired')));
 end
 $$;
+
+savepoint reminder_retries;
+reset role;
+update dayfold_private.deliveries set title = 'Changed during backoff' where task_id = 'task';
+select pg_temp.check_that((select available_at > now() and attempts = 1 and lease is null
+  from dayfold_private.deliveries where task_id = 'task'), 'title edit preserves retry backoff');
+update dayfold_private.deliveries set attempts = 4, available_at = now() where task_id = 'task';
+set local role service_role;
+select set_config('test.final_lease', (select lease::text from public.dayfold_claim()), true);
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select public.dayfold_write(1,jsonb_set(public.dayfold_read()->'planner','{tasks,0,title}','"Updated title"'));
+set local role service_role;
+do $$
+declare
+  replacement record;
+begin
+  select * into strict replacement from public.dayfold_claim();
+  perform pg_temp.check_that(replacement.lease <> current_setting('test.final_lease')::uuid and
+    replacement.payload->>'title' = 'Updated title', 'final claim replaced after renaming');
+  perform public.dayfold_finish(jsonb_build_array(jsonb_build_object('lease',replacement.lease,'outcome','retry')));
+end
+$$;
+reset role;
+select pg_temp.check_that((select available_at is null and attempts = 5 and lease is null
+  from dayfold_private.deliveries where task_id = 'task'), 'final attempt still exhausts retry budget');
+rollback to reminder_retries;
 
 reset role;
 update dayfold_private.deliveries set available_at = now() where task_id = 'task';
