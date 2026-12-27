@@ -154,7 +154,7 @@
       return `<section class="identity"><h3>${h(info.email)}</h3><p>${h(new URL(info.host).hostname)}</p></section>
        <section>${main}</section><div class="footer">${close}<span class="space"></span>${btn('signout', 'Sign out', '', 'secondary danger')}</div>`;
     }
-    function accountDialog() {
+    function accountDialog(setup = false) {
       const info = account();
       if (location.protocol === 'file:' || !globalThis.isSecureContext) {
         openDialog(
@@ -168,7 +168,7 @@
         );
       } else if (info.email) {
         openDialog('settings account', 'Account', '<div id="account-details">' + accountBody() + '</div>');
-      } else if (!info.configured) {
+      } else if (!info.configured || setup) {
         openDialog(
           'settings account',
           'Set up sync',
@@ -180,32 +180,38 @@
        <label>Publishable key<input required name="publishableKey" placeholder="sb_publishable_…" spellcheck="false" autocomplete="off"></label>
        <label>Public Web Push key (optional)<input name="vapidKey" placeholder="For background reminders" spellcheck="false" autocomplete="off"></label>
        <label class="inline-choice"><input type="checkbox" name="google"> Google sign-in is configured</label>
-       <div class="footer">${btn('settings', 'Back', 'back', 'link')}<span class="space"></span><button type="submit" class="primary">Continue</button></div></form>`,
+       ${!info.configured && info.hasDefault ? btn('disconnect', 'Use hosted Dayfold', '', 'link full') : ''}
+       <div class="footer">${btn(info.configured ? 'connect' : 'settings', 'Back', 'back', 'link')}<span class="space"></span><button type="submit" class="primary">Continue</button></div></form>`,
           '[name=url]',
         );
       } else if (waitingEmail) {
         openDialog(
           'settings account',
           'Check your email',
-          `<p>Open the sign-in link on this device in the same browser. If your email includes a code, enter it here.</p>
+          `<p>Enter the code from your email. If you received a sign-in link instead, open it in this browser on this device.</p>
          <form data-account-form="verify"><label>Code for ${h(waitingEmail)}<input name="otp" required inputmode="numeric" pattern="[0-9]{6,10}" autocomplete="one-time-code"></label>
          <div class="footer">${btn('start-over', 'Back', 'back', 'link')}<span class="space"></span><button type="submit" class="primary">Verify code</button></div></form>`,
           '[name=otp]',
         );
       } else {
+        const switchProject = info.managed
+          ? btn('personal-project', 'Use my own project', '', 'link')
+          : btn('disconnect', info.hasDefault ? 'Use hosted Dayfold' : 'Change project', '', 'link');
         openDialog(
           'settings account',
           'Sign in to Dayfold',
           `<p>Get a sign-in email from ${h(new URL(info.host).hostname)}. A new email creates a free account. Cloud sync requires Premium access from your project administrator.</p>
        <form data-account-form="login"><label>Email address<input name="email" type="email" required autocomplete="email" placeholder="name@example.com"></label>
-       <button type="submit" class="primary full">Email me a sign-in link</button>
+       <button type="submit" class="primary full">Send sign-in email</button>
+       ${btn('enter-code', 'I have a code', '', 'link full')}
        ${info.google ? btn('google-login', 'Continue with Google', '', 'secondary full') : ''}
-       </form><div class="footer">${btn('settings', 'Settings', 'back', 'link')}<span class="space"></span>${info.managed ? '' : btn('disconnect', 'Change project', '', 'link')}</div>`,
+       </form><div class="footer">${btn('settings', 'Settings', 'back', 'link')}<span class="space"></span>${switchProject}</div>`,
           '[name=email]',
         );
       }
     }
     function update(info) {
+      if (info.email) waitingEmail = '';
       const indicatorEl = document.getElementById('account-indicator');
       if (indicatorEl) indicatorEl.innerHTML = indicator();
       const accountEl = modal.querySelector('#account-card'),
@@ -215,7 +221,6 @@
       if (!modal.open || !modal.classList.contains('account')) return;
       const detail = modal.querySelector('#account-details');
       if (info.email) {
-        waitingEmail = '';
         if (!detail) accountDialog();
         else detail.innerHTML = accountBody();
       } else if (detail) accountDialog();
@@ -240,8 +245,8 @@
       await ensureSingle(async () => {
         switch (form.dataset.accountForm) {
           case 'configure':
-            cloud.configure({ ...Object.fromEntries(data), google: data.has('google') });
-            accountDialog();
+            if (cloud.configure({ ...Object.fromEntries(data), google: data.has('google') }))
+              accountDialog();
             break;
           case 'login': {
             const email = data.get('email').trim();
@@ -274,8 +279,18 @@
         accountDialog();
         return;
       }
+      if (name === 'enter-code') {
+        if (working || !el.form.reportValidity()) return;
+        waitingEmail = el.form.elements.email.value.trim();
+        accountDialog();
+        return;
+      }
+      if (name === 'personal-project') {
+        if (!working) accountDialog(true);
+        return;
+      }
       if (name === 'disconnect') {
-        cloud.resetProject();
+        if (!working && cloud.resetProject()) accountDialog();
         return;
       }
       if (name === 'calendar-export') {

@@ -19,6 +19,10 @@
     pendingTask = location.hash.match(/^#task=([a-zA-Z0-9_-]{1,128})$/)?.[1];
   let loadingAccount = true;
   const reminders = DayReminders.create({
+    background: () => {
+      const account = cloud?.current();
+      return account?.premium && account?.pushEnabled && account?.status.state === 'synced';
+    },
     onDue: ({ id, title }) => {
       toastTask = id;
       notify('Reminder · ' + title, 'open-reminder', 'Open');

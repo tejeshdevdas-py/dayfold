@@ -74,6 +74,7 @@ if (require.main === module)
  do $$begin
  if (select count(*) from net.calls) <> 1 or not exists(select from net.calls
  where url='https://testref.supabase.co/functions/v1/dayfold-reminders'
+ and timeout_milliseconds=115000
  and headers->>'Authorization'='Bearer '||repeat('a',64)) then raise exception 'Cron failed'; end if;
  end$$;
  rollback;`);

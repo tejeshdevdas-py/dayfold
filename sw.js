@@ -1,7 +1,7 @@
 'use strict';
 
 // Bump for every release that changes the application shell.
-const VERSION = '3.0.0';
+const VERSION = '3.0.1';
 if (typeof importScripts === 'function') importScripts('./reminders.js', './push.js');
 const SCOPE = self.registration.scope;
 const PREFIX = 'dayfold:' + encodeURIComponent(SCOPE) + ':';

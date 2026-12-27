@@ -176,6 +176,74 @@ async function native(page, url) {
   assert.equal(await prompts(fresh), 0);
 }
 
+async function pushDelivery(page) {
+  const worker = page
+    .context()
+    .serviceWorkers()
+    .find((item) => item.url().endsWith('/sw.js'));
+  assert.ok(worker, 'Dayfold service worker');
+  const at = now.getTime();
+  await worker.evaluate((time) => {
+    Date.now = () => time;
+    self.Notification = { permission: 'granted' };
+    self.alertTest = { subscribed: true, shown: [] };
+    self.registration.pushManager.getSubscription = async () => (self.alertTest.subscribed ? {} : null);
+    self.registration.showNotification = async (title, options) => {
+      self.alertTest.shown.push({ title, options });
+    };
+  }, at);
+  const push = (id, subscribed = true) =>
+    worker.evaluate(
+      async ({ id, at, subscribed }) => {
+        self.alertTest.subscribed = subscribed;
+        const event = new PushEvent('push', { data: JSON.stringify({ id, title: id, at }) });
+        // Synthetic events do not have a browser-managed service worker lifetime.
+        let done;
+        event.waitUntil = (promise) => (done = promise);
+        self.dispatchEvent(event);
+        await done;
+        return self.alertTest.shown;
+      },
+      { id, at, subscribed },
+    );
+
+  await page.evaluate(async () => {
+    Notification.permission = 'granted';
+    const scheduler = DayReminders.create({ background: () => true });
+    window.alertTest.scheduler = scheduler;
+    const tasks = ['push-first', 'fallback-first'].map((id) => ({
+      id,
+      title: id,
+      when: '2031-02-14',
+      time: '11:00',
+      timeZone: 'America/New_York',
+      reminder: 0,
+    }));
+    await scheduler.update({ tasks });
+  });
+  assert.equal((await page.evaluate(() => window.alertTest.shown)).length, 0);
+  assert.equal((await push('push-first')).length, 1);
+  await page.clock.setFixedTime(new Date(at + 90_000));
+  const local = await page.evaluate(async () => {
+    await window.alertTest.scheduler.check();
+    window.alertTest.scheduler.stop();
+    return window.alertTest.shown;
+  });
+  assert.deepEqual(
+    local.map((alert) => alert.title),
+    ['fallback-first'],
+  );
+  const shown = await push('fallback-first');
+  assert.equal(shown.length, 2, 'both valid pushes show notifications');
+  assert.equal(shown[1].options.tag, local[0].options.tag, 'a late push replaces the fallback');
+  assert.equal(shown[1].options.renotify, false);
+  assert.equal((await push('signed-out', false)).length, 2);
+
+  // No planner window participates in this delivery.
+  await page.close();
+  assert.equal((await push('closed')).at(-1).title, 'closed');
+}
+
 test('Dayfold reminder UI in Chromium', async (t) => {
   const server = appServer();
   server.listen(0, '127.0.0.1');
@@ -206,4 +274,5 @@ test('Dayfold reminder UI in Chromium', async (t) => {
   await run('edit alerts, reload, download calendar and clear time', editAndExport);
   await run('in-app reminders open the correct task without prompting', fallback);
   await run('opt-in notifications and both worker click routes', native);
+  await run('worker and open-tab fallback share receipts, including closed-tab push', pushDelivery);
 });

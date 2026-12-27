@@ -44,7 +44,10 @@ begin
     url := project_url || '/functions/v1/dayfold-reminders',
     headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || token),
     body := '{}'::jsonb,
-    timeout_milliseconds := 55000
+    -- Vault and claim plus four groups of six deliveries. Each group uses
+    -- two RPCs and parallel pushes, for 10 x 8s + 4 x 6s = 104s in total.
+    -- Leave startup headroom while staying below the two-minute lease.
+    timeout_milliseconds := 115000
   );
 end
 $$;

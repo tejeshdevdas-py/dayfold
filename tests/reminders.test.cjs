@@ -264,16 +264,45 @@ test('permission selects native delivery, hidden fallback waits for visibility, 
   scheduler.stop();
 });
 
-test('push validates payloads, subscription and grace window, then suppresses duplicates', async () => {
+test('a synced tab waits for push, falls back once and reacts immediately to going offline', async () => {
+  const { env, shown, events, timers, setNow } = runtime();
+  env.Notification.permission = 'granted';
+  const scheduler = env.DayReminders.create({ background: () => true });
+  await scheduler.update(planner(timed));
+  assert.equal(shown.length, 0);
+  assert.deepEqual([...timers.values()], [minute]);
+  setNow(at + minute);
+  await scheduler.check();
+  assert.equal(shown.length, 0);
+  assert.deepEqual([...timers.values()], [30_000]);
+  setNow(at + 90_000);
+  await scheduler.check();
+  await scheduler.update(planner(timed));
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].options.renotify, false);
+
+  setNow(at);
+  await scheduler.update(planner({ ...timed, id: 'offline' }));
+  assert.equal(shown.length, 1);
+  env.navigator.onLine = false;
+  await events.offline();
+  assert.equal(shown[1].options.data.id, 'offline');
+  assert.equal(timers.size, 0);
+  scheduler.stop();
+  assert.equal(Object.keys(events).length, 0);
+});
+
+test('push validates payloads, permission and subscription before displaying any details', async () => {
   const { env, shown, dispatch } = runtime(true);
   const push = (item) => dispatch('push', { data: { json: () => item } });
   const event = { id: timed.id, title: timed.title, at };
   for (const bad of [
     null,
     {},
-    { ...event, at: at + 1 },
-    { ...event, at: at - 16 * minute },
+    { ...event, at: 'invalid' },
+    { ...event, at: Number.MAX_SAFE_INTEGER },
     { ...event, title: '' },
+    { ...event, title: 'a'.repeat(501) },
     { ...event, id: '../foo' },
   ])
     await push(bad);
@@ -284,13 +313,64 @@ test('push validates payloads, subscription and grace window, then suppresses du
       },
     },
   });
-  assert.equal(shown.length, 0);
-  await Promise.all([push(event), push(event)]);
-  assert.equal(shown.length, 1);
-  assert.equal(shown[0].options.tag, reminders.options(event).tag);
+  env.Notification.permission = 'denied';
+  await push(event);
+  env.Notification.permission = 'granted';
   env.registration.pushManager.getSubscription = async () => null;
   await push({ ...event, id: 'signed-out' });
-  assert.equal(shown.length, 1);
+  await push({ ...event, at: at - 16 * minute });
+  assert.equal(shown.length, 0);
+});
+
+test('each push shows a visible replacement, even after an open-tab receipt', async () => {
+  const { env, shown, dispatch } = runtime(true);
+  const event = { id: timed.id, title: timed.title, at };
+  const push = () => dispatch('push', { data: { json: () => event } });
+  assert.equal(await env.DayReminders.claim(event), true);
+  await Promise.all([push(), push()]);
+  assert.equal(shown.length, 2);
+  for (const { title, options } of shown) {
+    assert.equal(title, event.title);
+    assert.equal(options.tag, reminders.options(event).tag);
+    assert.equal(options.renotify, false);
+  }
+});
+
+test('push tolerates small clock drift and describes old or clock-mismatched reminders privately', async () => {
+  const { shown, dispatch, setNow } = runtime(true);
+  const event = { id: timed.id, title: timed.title, at };
+  const push = () => dispatch('push', { data: { json: () => event } });
+  assert.equal(reminders.due(event, at - 1), false, 'local timers still respect the exact time');
+  setNow(at - minute);
+  await push();
+  setNow(at + 15 * minute);
+  await push();
+  assert.deepEqual(
+    shown.map((alert) => alert.title),
+    [timed.title, timed.title],
+  );
+  setNow(at + 15 * minute + 1);
+  await push();
+  setNow(at - minute - 1);
+  await push();
+  assert.match(shown[2].options.body, /late/);
+  assert.match(shown[3].options.body, /clock/);
+  for (const alert of shown.slice(2)) {
+    assert.equal(alert.title, 'Dayfold reminder');
+    assert.equal(JSON.stringify(alert).includes(timed.title), false);
+    assert.equal(alert.options.timestamp, undefined);
+    assert.equal(alert.options.data.id, event.id);
+  }
+});
+
+test('a failed push notification leaves the foreground fallback available', async () => {
+  const { env, dispatch } = runtime(true);
+  const event = { id: timed.id, title: timed.title, at };
+  env.registration.showNotification = async () => {
+    throw new Error('Unavailable');
+  };
+  await assert.rejects(dispatch('push', { data: { json: () => event } }), /Unavailable/);
+  assert.equal(await env.DayReminders.claim(event), true);
 });
 
 test('notification clicks open the scoped planner or focus an existing planner tab', async () => {

@@ -126,3 +126,64 @@ Deno.test("distinguish expired subscriptions, rejected payloads and transient fa
     check(q.outcome() === result, "response " + status);
   }
 });
+
+async function runGroups(count: number, failAt?: string) {
+  const jobs = Array.from({ length: count }, (_, i) => ({
+    lease: String(i),
+    subscription: { endpoint: endpoint + i, keys },
+    payload: { id: String(i), title: "Test", at: Date.now() - 15000 },
+  }));
+  const events: string[] = [];
+  const acknowledged: string[] = [];
+  let sends = 0;
+  const response = await run(
+    invocation(),
+    () => undefined,
+    (name, args) => {
+      if (name === "dayfold_worker_config") return Promise.resolve(config);
+      if (name === "dayfold_claim") return Promise.resolve(jobs);
+      const leases = args?.leases as string[];
+      const results = args?.results as { lease: string; outcome: string }[];
+      const event = name === "dayfold_eligible" ? "check " + leases[0] : "finish " + results[0].lease;
+      events.push(event);
+      if (event === failAt) return Promise.reject(new Error("RPC unavailable"));
+      if (name === "dayfold_eligible") return Promise.resolve(leases);
+      acknowledged.push(...results.map((r) => r.lease + ":" + r.outcome));
+      return Promise.resolve();
+    },
+    () => Promise.resolve(new Response(null, { status: sends++ % 6 === 0 ? 429 : 201 })),
+  );
+  return { response, events, acknowledged, sends };
+}
+
+Deno.test("acknowledge four groups in order and summarize the entire claim", async () => {
+  const { response, events, acknowledged, sends } = await runGroups(24);
+  check(response.ok && sends === 24, "dispatch the full claim");
+  check(
+    events.join(",") === "check 0,finish 0,check 6,finish 6,check 12,finish 12,check 18,finish 18",
+    "finish each group before checking the next",
+  );
+  check(acknowledged.length === 24 && new Set(acknowledged).size === 24, "one result per lease");
+  const summary = await response.json();
+  check(summary.processed === 24 && summary.sent === 20 && summary.retry === 4, "aggregate outcomes");
+});
+
+Deno.test("preserve earlier acknowledgements when a later eligibility check fails", async () => {
+  const { response, events, acknowledged, sends } = await runGroups(13, "check 6");
+  check(response.status === 503 && sends === 6, "stop at the failed check");
+  check(events.join(",") === "check 0,finish 0,check 6", "first group already finished");
+  check(acknowledged.join(",") === "0:retry,1:sent,2:sent,3:sent,4:sent,5:sent", "retain results");
+});
+
+Deno.test("stop sending if a group cannot be acknowledged", async () => {
+  const { response, events, acknowledged, sends } = await runGroups(13, "finish 6");
+  check(response.status === 503 && sends === 12, "avoid more unacknowledged pushes");
+  check(events.join(",") === "check 0,finish 0,check 6,finish 6", "leave later leases for retry");
+  check(acknowledged.length === 6, "first group remains acknowledged");
+});
+
+Deno.test("an empty claim needs no eligibility checks or acknowledgements", async () => {
+  const { response, events, sends } = await runGroups(0);
+  check(response.ok && !events.length && !sends, "empty queue");
+  check((await response.json()).processed === 0, "no jobs processed");
+});

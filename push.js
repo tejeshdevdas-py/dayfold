@@ -8,11 +8,27 @@
   const index = new URL('index.html', scope).href;
 
   async function notify(item) {
-    if (!reminders.due(item) || self.Notification?.permission !== 'granted') return;
+    if (!reminders.valid(item) || self.Notification?.permission !== 'granted') return;
     if (!(await self.registration.pushManager.getSubscription())) return;
-    if (await reminders.claim(item)) {
-      await self.registration.showNotification(item.title, reminders.options(item));
+
+    // Every userVisibleOnly push must show a notification, including a retry
+    // or a push racing an open tab. The same tag replaces the existing alert.
+    const now = Date.now();
+    const options = reminders.options(item);
+    if (!reminders.due(item, now, 60_000)) {
+      // The server only sends due reminders. For late arrivals or a large
+      // clock mismatch, avoid presenting a stale task title as current.
+      options.body =
+        item.at < now
+          ? 'A reminder arrived late. Check your planner for updates.'
+          : 'Check your planner and device clock for the reminder time.';
+      delete options.timestamp;
+      await self.registration.showNotification('Dayfold reminder', options);
+      return;
     }
+    await self.registration.showNotification(item.title, options);
+    // Only suppress the open-tab fallback after the browser accepts the alert.
+    await reminders.claim(item);
   }
 
   self.addEventListener('push', (event) => {

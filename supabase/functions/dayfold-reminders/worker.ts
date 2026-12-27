@@ -20,6 +20,7 @@ type Environment = (key: string) => string | undefined;
 type Transport = (url: string, init: RequestInit) => Promise<Response>;
 
 const encoder = new TextEncoder();
+const batchSize = 6;
 const secretFormat = /^[a-f0-9]{64}$/;
 const endpointPattern =
   /^https:\/\/(fcm\.googleapis\.com\/(fcm\/send|wp)|updates\.push\.services\.mozilla\.com\/wpush\/v[12]|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)\/[a-zA-Z0-9_~%/:?&+=-]+$/;
@@ -96,24 +97,24 @@ export async function run(
     }
     // Neither destinations nor messages come from the HTTP request.
     const jobs = await rpc("dayfold_claim") as Job[];
-    const results: { lease: string; outcome: Outcome }[] = [];
-    for (let i = 0; i < jobs.length; i += 6) {
-      const batch = jobs.slice(i, i + 6);
+    let sent = 0, retry = 0;
+    for (let i = 0; i < jobs.length; i += batchSize) {
+      const batch = jobs.slice(i, i + batchSize);
       const eligible = await rpc("dayfold_eligible", { leases: batch.map((job) => job.lease) });
       if (!Array.isArray(eligible)) throw new Error("Missing delivery authorization");
-      await Promise.all(
+      const results = await Promise.all(
         batch.map(async (job) => {
           const outcome = eligible.includes(job.lease) ? await deliver(job, config, send) : "discard";
-          results.push({ lease: job.lease, outcome });
+          return { lease: job.lease, outcome };
         }),
       );
+      // Commit each group before sending more. A later outage must not replay
+      // already acknowledged pushes when the two-minute leases expire.
+      await rpc("dayfold_finish", { results });
+      sent += results.filter((r) => r.outcome === "sent").length;
+      retry += results.filter((r) => r.outcome === "retry").length;
     }
-    if (results.length) await rpc("dayfold_finish", { results });
-    return Response.json({
-      processed: results.length,
-      sent: results.filter((r) => r.outcome === "sent").length,
-      retry: results.filter((r) => r.outcome === "retry").length,
-    });
+    return Response.json({ processed: jobs.length, sent, retry });
   } catch {
     return new Response("Worker unavailable", { status: 503 });
   }

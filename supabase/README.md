@@ -2,6 +2,34 @@
 
 Local planning works without a server. Use your own hosted Supabase project for sign-in and Premium cloud sync. Add the optional worker for Premium reminders while the app is closed. Run CLI commands from the **repository root**.
 
+## Deploy both services together
+
+Use a dedicated, empty hosted project with the Data API and Vault enabled. Sign in to the [Supabase dashboard](https://supabase.com/dashboard) and copy its 20-letter project reference. Have a monitored contact address ready for the push service. Check the project's plan before creating any resources.
+
+The deployment tool uses Node 22 or later and Supabase CLI 3.8.0. In PowerShell, replace the example project reference, contact and site below. The first run checks the target, public API key, existing Vault entries, migrations and Auth configuration without applying changes.
+
+```powershell
+npx --yes supabase@3.8.0 login
+$ref = 'abcdefghijklmnopqrst'
+$site = 'https://example.org/dayfold/'
+npm run deploy:cloud -- $ref $site
+```
+
+For a first deployment, supply the contact only in the current terminal. The tool generates the VAPID pair and scheduler token in memory. It uses the CLI's Vault settings to store them, reuses existing keys on subsequent runs and stops on a partial or mismatched Vault setup. A pre-existing deployment using Edge Function secrets should follow the manual path below.
+
+```powershell
+$env:DAYFOLD_VAPID_SUBJECT = 'mailto:admin@example.org'
+npm run deploy:cloud -- $ref $site --apply
+```
+
+This installs the migrations, configures exact sign-in URLs, enables confirmed email sign-in with one-time codes, replaces both email templates, deploys the worker, schedules Cron and invokes the dispatcher once. A due reminder can be delivered during the check. It checks the HTTP result, verifies that anonymous access is refused and prepares `config.js` and `sw.js` for publication. Review and publish those two files together. No privileged credential belongs in either file.
+
+**Account activation is separate.** The default email service is restricted to organization members. Configure [production SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for other addresses. Sign in with an email code, [grant Premium](#manage-premium-access) to that verified account, then choose **Check access → Start sync**. Enable **Settings → Enable background alerts** on each device. Test with [the live verification steps](#4-verify). The deployment tool never grants Premium, subscribes devices or uploads local tasks.
+
+Existing personal project settings take precedence over a new hosted default. To switch projects, sync or export your current planner first, sign out, then use the project controls in Dayfold Premium.
+
+The following sections cover manual deployment and administration.
+
 ## 1. Connect the database
 
 Use an empty project or review the [migrations](migrations/) against a staging copy first. Use a current Supabase CLI that supports `--remote` and check the target in its output. [Supabase CLI reference](https://supabase.com/docs/reference/cli/supabase-db-push)
@@ -82,7 +110,7 @@ The worker can also use [Edge Function secrets](https://supabase.com/docs/guides
 ### Deploy and schedule
 
 ```sh
-supabase functions deploy dayfold-reminders --project-ref YOUR_PROJECT_REF --no-verify-jwt
+supabase functions deploy dayfold-reminders --remote=YOUR_PROJECT_REF --no-verify-jwt --use-api
 ```
 
 The handler checks a dedicated bearer secret with a constant-time comparison. It rejects requests without that secret and ignores request bodies. Only its server credentials can claim or acknowledge deliveries or load the optional Vault configuration. The platform supplies those credentials. [Function authentication](https://supabase.com/docs/guides/functions/auth) · [Deployment](https://supabase.com/docs/guides/functions/deploy)
@@ -92,6 +120,13 @@ Run [schedule.sql](schedule.sql) as `postgres` in the project's SQL editor. It e
 Set `vapidKey` to the 87-character **public** key, then enable notifications on each device. Supported subscription destinations are explicitly limited to Google FCM, Mozilla, Apple Web Push and Windows notification URLs matching the rules in the migration and worker. To add a provider, review its destinations and update both allowlists. Redirects are rejected. The worker uses [web-push](https://github.com/web-push-libs/web-push) for message encryption and signing.
 
 ## 4. Verify
+
+A successful Cron run confirms that the scheduler ran. To test the worker, run [check-delivery.sql](check-delivery.sql) once and copy the returned request ID. In a separate transaction, replace `REQUEST_ID` in the query below. Allow a few seconds for the response. Expect HTTP 200 without a timeout. This check can dispatch due reminders. It does not create test accounts or contact an arbitrary endpoint.
+
+```sql
+select status_code, timed_out, error_msg is not null as failed
+from net._http_response where id = REQUEST_ID;
+```
 
 Run [planner.sql](tests/planner.sql) only on a fresh, **disposable** migrated database as `postgres`. It creates two temporary test accounts and rolls back. The tests cover account isolation, Premium grants, expiry, revocation, backup access, stale revisions, subscription ownership, scheduling, retries and cleanup. The Deno tests generate encrypted requests in memory using a fake provider. They send no messages.
 

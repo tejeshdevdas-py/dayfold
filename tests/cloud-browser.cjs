@@ -10,6 +10,10 @@ const appServer = require('../tools/serve.cjs');
 const createDatabase = require('./database.cjs');
 const provider = 'https://dayfoldexample123456.supabase.co';
 const projectKey = 'sb_publishable_' + 'x'.repeat(28);
+const hosted = {
+  url: 'https://dayfoldhosted1234567.supabase.co',
+  publishableKey: 'sb_publishable_' + 'y'.repeat(28),
+};
 const user = {
   id: '8b061c80-380f-4737-b2a5-75a0ee163bdb',
   email: 'dayfold@example.test',
@@ -34,6 +38,7 @@ test(
     t.after(() => browser.close());
     const failures = [],
       requests = [],
+      hostedRequests = [],
       denied = [];
     const db = await createDatabase();
     t.after(() => db.close());
@@ -58,16 +63,24 @@ test(
         await tx.exec('set role authenticated');
       });
     }
-    async function device() {
+    async function device(hasDefault = false) {
       const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
       const page = await ctx.newPage();
       page.setDefaultTimeout(7500);
       page.on('pageerror', (err) => failures.push(err.message));
       let disconnected = false,
         onLogout;
-      await ctx.route(provider + '/**', async (route) => {
+      // Exercise both deployment modes without sending any traffic to the
+      // actual project named in the distribution's config.js.
+      await ctx.route(app + 'config.js', (route) =>
+        route.fulfill({
+          contentType: 'application/javascript',
+          body: 'globalThis.DayfoldConfig = ' + JSON.stringify(hasDefault ? hosted : {}) + ';',
+        }),
+      );
+      await ctx.route('https://*.supabase.co/**', async (route) => {
         const req = route.request(),
-          path = new URL(req.url()).pathname;
+          { origin, pathname: path } = new URL(req.url());
         const headers = {
           'access-control-allow-origin': new URL(app).origin,
           'access-control-allow-headers': '*',
@@ -81,9 +94,13 @@ test(
             body: status === 204 ? '' : JSON.stringify(value),
           });
         if (req.method() === 'OPTIONS') return reply({}, 204);
-        requests.push(path);
+        const isHosted = origin === hosted.url;
+        (isHosted ? hostedRequests : requests).push(path);
         if (disconnected) return route.abort('internetdisconnected');
-        if (req.headers().apikey !== projectKey) {
+        if (
+          (!isHosted && origin !== provider) ||
+          req.headers().apikey !== (isHosted ? hosted.publishableKey : projectKey)
+        ) {
           failures.push('Wrong project');
           return reply({}, 400);
         }
@@ -104,6 +121,11 @@ test(
         if (path === '/auth/v1/logout') {
           if (onLogout) await onLogout();
           return reply({}, 204);
+        }
+        if (isHosted) {
+          if (path === '/rest/v1/rpc/dayfold_premium') return reply(false);
+          failures.push('Unexpected hosted request ' + path);
+          return reply({}, 403);
         }
         try {
           if (path === '/rest/v1/rpc/dayfold_premium')
@@ -147,6 +169,7 @@ test(
         await click('#side [data-action=settings]');
         await click('#account-card [data-action=account]');
         await press('connect');
+        if (hasDefault) await press('personal-project');
         await page.locator('[name=url]').fill(provider);
         await page.locator('[name=publishableKey]').fill(projectKey);
         await click('[data-account-form=configure] button[type=submit]');
@@ -176,6 +199,9 @@ test(
         close,
         edit,
         refresh,
+        enableHosted: () => {
+          hasDefault = true;
+        },
         offline: (value) => {
           disconnected = value;
         },
@@ -184,7 +210,7 @@ test(
         },
       };
     }
-    const a = await device(),
+    const a = await device(true),
       b = await device();
     await a.add('Plan the workshop');
     assert.equal(requests.length, 0, 'Guest planner contacted cloud');
@@ -231,8 +257,13 @@ test(
     await b.close();
     await b.page.getByText('Plan the workshop', { exact: true }).waitFor();
     assert.equal(await b.page.getByText('Local note').count(), 0);
+    // Installing a hosted default must leave an existing personal session and
+    // account store intact, even though its login UI now offers a new option.
+    b.enableHosted();
     await b.page.reload();
     await b.sync('Synced');
+    await b.page.getByText('Plan the workshop', { exact: true }).waitFor();
+    assert.deepEqual(hostedRequests, []);
     b.offline(true);
     await b.edit('Plan the workshop', 'Offline title');
     await b.sync('Offline');
@@ -266,6 +297,27 @@ test(
     assert.equal(await b.page.locator('.row .task-title').filter({ hasText: 'Offline title' }).count(), 0);
     await b.page.reload();
     await b.page.getByText('Local note', { exact: true }).waitFor();
+    await b.page.locator('#account-indicator button').click();
+    await b.press('connect');
+    await b.page.getByText(new URL(provider).hostname, { exact: false }).waitFor();
+    await b.press('disconnect');
+    await b.page.getByText(new URL(hosted.url).hostname, { exact: false }).waitFor();
+    assert.equal(await b.page.evaluate(() => localStorage.getItem('dayfold.project.v2')), null);
+    await b.page.locator('[name=email]').fill(user.email);
+    await b.page.locator('[data-account-form=login] button[type=submit]').click();
+    await b.page.locator('[name=otp]').waitFor();
+    // A user returning with an email code after a reload need not request it again.
+    await b.page.reload();
+    await b.page.locator('#account-indicator button').click();
+    await b.press('connect');
+    await b.page.locator('[name=email]').fill(user.email);
+    await b.press('enter-code');
+    await b.page.locator('[name=otp]').fill('12345678');
+    await b.page.locator('[data-account-form=verify] button[type=submit]').click();
+    await b.sync('Premium locked');
+    assert.deepEqual(hostedRequests, ['/auth/v1/otp', '/auth/v1/verify', '/rest/v1/rpc/dayfold_premium']);
+    await b.page.getByText('Local note', { exact: true }).waitFor();
+    await b.press('signout');
     await a.refresh();
     await a.sync('Synced');
     await a.close();

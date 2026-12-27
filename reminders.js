@@ -6,6 +6,9 @@
   const model = globalThis.DayModel || (typeof require === 'function' && require('./model.js'));
   const minute = 60_000;
   const grace = 15 * minute;
+  // The server checks its queue once per minute. Allow one cycle plus
+  // transit time before a synced, online planner falls back to local alerts.
+  const pushWait = 90_000;
   const formatters = new Map();
   const delivered = new Map();
   const scope = globalThis.location && new URL('./', globalThis.location.href).href;
@@ -82,20 +85,23 @@
     return typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
   }
 
-  function due(item, now = Date.now()) {
+  function valid(item) {
     return (
       validId(item?.id) &&
       typeof item.title === 'string' &&
       item.title.trim().length > 0 &&
       item.title.length <= 500 &&
       Number.isSafeInteger(item.at) &&
-      item.at <= now &&
-      now - item.at <= grace
+      Number.isFinite(new Date(item.at).getTime())
     );
   }
 
-  // A read/write transaction serializes simultaneous deliveries from open
-  // tabs and push events. Store only task IDs and scheduled instants for a day.
+  function due(item, now = Date.now(), clockSkew = 0) {
+    return valid(item) && item.at <= now + clockSkew && now - item.at <= grace;
+  }
+
+  // A read/write transaction lets open tabs check for a push receipt and
+  // claim the fallback once. Keep only task IDs and scheduled instants for a day.
   function claimInDatabase(item, cutoff) {
     return new Promise((resolve, reject) => {
       const request = indexedDB.open('dayfold.reminders:' + scope, 1);
@@ -146,6 +152,7 @@
       body: 'Dayfold reminder',
       icon: scope && new URL('icon-192.png', scope).href,
       tag: 'dayfold:' + item.id + ':' + item.at,
+      renotify: false,
       timestamp: item.at,
       data: { id: item.id },
     };
@@ -154,7 +161,7 @@
   // Call update(state) after loading or changing the planner. Pass null to
   // cancel all timers, or stop() to permanently remove the event listeners.
   // onDue is the fallback when the native notification API is unavailable.
-  function create({ onDue = () => {}, onOpen = () => {} } = {}) {
+  function create({ onDue = () => {}, onOpen = () => {}, background = () => false } = {}) {
     const worker = globalThis.navigator?.serviceWorker;
     const native = () => globalThis.Notification?.permission === 'granted';
     let timer,
@@ -200,14 +207,15 @@
       clearTimeout(timer);
       if (stopped || (!native() && globalThis.document?.hidden)) return;
       const now = Date.now(),
+        delay = native() && globalThis.navigator?.onLine !== false && background() ? pushWait : 0,
         deliveries = [];
-      while (cursor < pending.length && pending[cursor].at <= now) {
+      while (cursor < pending.length && pending[cursor].at + delay <= now) {
         const item = pending[cursor++];
         if (due(item, now)) deliveries.push(deliver(item));
       }
       if (cursor < pending.length) {
         // Periodic rechecks also cover clock changes and long scheduled delays.
-        timer = setTimeout(check, Math.min(minute, pending[cursor].at - now));
+        timer = setTimeout(check, Math.min(minute, pending[cursor].at + delay - now));
       }
       return Promise.all(deliveries);
     }
@@ -229,18 +237,20 @@
       stopped = true;
       globalThis.removeEventListener?.('focus', check);
       globalThis.removeEventListener?.('pageshow', check);
+      globalThis.removeEventListener?.('offline', check);
       globalThis.document?.removeEventListener('visibilitychange', check);
       worker?.removeEventListener('message', receive);
     }
 
     globalThis.addEventListener?.('focus', check);
     globalThis.addEventListener?.('pageshow', check);
+    globalThis.addEventListener?.('offline', check);
     globalThis.document?.addEventListener('visibilitychange', check);
     worker?.addEventListener('message', receive);
     return { update, check, stop };
   }
 
-  const api = Object.freeze({ zone, epoch, plan, create, validId, due, claim, options });
+  const api = Object.freeze({ zone, epoch, plan, create, validId, valid, due, claim, options });
   globalThis.DayReminders = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

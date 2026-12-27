@@ -55,6 +55,11 @@ test('Keyboard navigation, responsive layout and accessibility', async (t) => {
   await page.locator('#account-card [data-action=account]').click();
   await t.test('Premium overview', () => audit('Premium overview'));
   await page.locator('#modal [data-action=connect]').click();
+  if (await page.locator('[data-account-form=login]').isVisible()) {
+    await t.test('Sign in', () => audit('Sign in'));
+    await page.locator('#modal [data-action=personal-project]').click();
+  }
+  await page.locator('[data-account-form=configure]').waitFor();
   await t.test('Set up sync', () => audit('Connection settings'));
   await page.keyboard.press('Escape');
   for (const width of [1440, 1024, 768, 390, 375, 360, 320]) {

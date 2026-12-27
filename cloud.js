@@ -55,10 +55,12 @@
     };
   }
   const redirect = () => location.origin + location.pathname;
+  const sessionKey = (project) => 'dayfold.auth.' + project.url.split('.')[0].slice(8);
   const errorWithStatus = (status, message) => Object.assign(new Error(message), { status });
 
   function create({ source, busy, onUpdate, onNotice }) {
     let project,
+      managed = false,
       auth,
       initializing,
       account,
@@ -73,7 +75,8 @@
       return {
         configured: !!project,
         host: project?.url,
-        managed: !!DayfoldConfig.url,
+        managed,
+        hasDefault: !!DayfoldConfig.url,
         google: project?.google,
         premium: account?.premium === true,
         canPush: !!project?.vapidKey,
@@ -224,6 +227,7 @@
             localStorage.setItem(key + '.linked', 'yes');
             activate(owner);
           }
+          if (s.state === 'synced' || s.state === 'locked') reconcilePush(owner);
           update();
           if (s.state === 'consent' && autoPrompt && !busy()) {
             autoPrompt = false;
@@ -231,9 +235,6 @@
           }
         },
       });
-      if (project.vapidKey && localStorage.getItem(key + '.push') === 'yes') {
-        checkPush(owner).catch(() => {});
-      }
       engine.start();
       update();
     }
@@ -242,7 +243,7 @@
       if (auth) return;
       return (initializing ||= (async () => {
         await loadAuth();
-        authKey = 'dayfold.auth.' + project.url.split('.')[0].slice(8);
+        authKey = sessionKey(project);
         const client = new DayAuth.AuthClient({
           url: project.url + '/auth/v1',
           headers: { apikey: project.publishableKey },
@@ -274,27 +275,39 @@
     }
     async function start() {
       if (!['http:', 'https:'].includes(location.protocol)) return;
-      const selected = DayfoldConfig.url
-        ? DayfoldConfig
-        : JSON.parse(localStorage.getItem(configKey) || 'null');
-      if (!selected) return;
-      project = config(selected);
+      // An existing personal project owns its own session, PKCE verifier and
+      // offline planner. A new deployment default must never take its place.
+      const saved = localStorage.getItem(configKey);
+      if (saved !== null) {
+        try {
+          project = config(JSON.parse(saved));
+        } catch {
+          throw new Error('Your saved project settings are unreadable. Reconnect in Dayfold Premium.');
+        }
+      } else if (DayfoldConfig.url) {
+        project = config(DayfoldConfig);
+        managed = true;
+      } else return;
       const returning = new URL(location.href).searchParams.has('code');
       autoPrompt = returning;
-      const key = 'dayfold.auth.' + project.url.split('.')[0].slice(8);
-      if (returning || localStorage.getItem(key)) await initialize();
+      if (returning || localStorage.getItem(sessionKey(project))) await initialize();
       update();
     }
     function configure(input) {
-      if (account || DayfoldConfig.url) throw new Error('Sign out before changing projects.');
-      const next = config(input);
-      localStorage.setItem(configKey, JSON.stringify(next));
-      if (auth) {
-        location.reload();
-        return;
+      if (account) throw new Error('Sign out before changing projects.');
+      const next = input ? config(input) : DayfoldConfig.url ? config(DayfoldConfig) : null;
+      if (input) localStorage.setItem(configKey, JSON.stringify(next));
+      else localStorage.removeItem(configKey);
+      // Auth clients are bound to one URL and session storage key. Navigate
+      // without any previous callback parameters before restoring a session.
+      if (auth || initializing || (next && localStorage.getItem(sessionKey(next)))) {
+        location.replace(redirect());
+        return false;
       }
       project = next;
+      managed = !!next && !input;
       update();
+      return true;
     }
     async function signIn(email, token, google = false) {
       if (!project) throw new Error('Connect a Supabase project first.');
@@ -346,13 +359,66 @@
       if (!account.active && localStorage.getItem(account.key + '.linked') === 'yes') activate(account);
       if (status.state === 'pending') engine?.run();
     }
+    function applicationKey() {
+      return Uint8Array.from(atob(project.vapidKey.replace(/-/g, '+').replace(/_/g, '/') + '='), (c) =>
+        c.charCodeAt(0),
+      );
+    }
+    function matchesKey(sub) {
+      const current = sub.options?.applicationServerKey;
+      if (!current) return true; // Some browsers omit PushSubscriptionOptions.
+      const bytes = new Uint8Array(current);
+      const expected = applicationKey();
+      return bytes.length === expected.length && expected.every((value, i) => value === bytes[i]);
+    }
+    function reconcilePush(owner) {
+      if (
+        !project.vapidKey ||
+        owner.checking ||
+        signingOut ||
+        localStorage.getItem(owner.key + '.push') !== 'yes'
+      )
+        return;
+      if (owner.checkedPremium === owner.premium && Date.now() < owner.nextCheck) return;
+      owner.checking = checkPush(owner)
+        .then(() => {
+          owner.checkedPremium = owner.premium;
+          owner.nextCheck = Date.now() + 6 * 3600000;
+        })
+        .catch(() => {
+          if (valid(owner) && !signingOut && !owner.nextCheck)
+            onNotice('Could not verify background alerts. Check Settings when online.');
+          owner.nextCheck = Date.now() + 60000;
+          owner.checkedPremium = owner.premium;
+        })
+        .finally(() => {
+          owner.checking = null;
+        });
+    }
     async function checkPush(owner) {
+      const endpoint = localStorage.getItem(owner.key + '.endpoint');
       const reg = await navigator.serviceWorker?.getRegistration();
-      if (reg?.scope !== new URL('./', location.href).href) return;
+      if (reg?.scope !== new URL('./', location.href).href) throw new Error('Waiting for service worker');
       const sub = await reg?.pushManager?.getSubscription();
-      if (!valid(owner)) return;
-      pushEnabled = !!sub && Notification.permission === 'granted';
-      if (!pushEnabled) localStorage.removeItem(owner.key + '.push');
+      if (!valid(owner) || signingOut || localStorage.getItem(owner.key + '.push') !== 'yes') return;
+      if (
+        !sub ||
+        sub.endpoint !== endpoint ||
+        !matchesKey(sub) ||
+        globalThis.Notification?.permission !== 'granted'
+      ) {
+        pushEnabled = false;
+        update();
+        await unsubscribe(owner, true);
+        onNotice('This device changed. Enable background alerts again in Settings.');
+        return;
+      }
+      // Refresh server-side keys and restore a missing device row only for an
+      // already opted-in endpoint belonging to this account and VAPID key.
+      if (owner.premium && (await rpc(owner, 'dayfold_subscribe', { subscription: sub.toJSON() })) !== true)
+        throw new Error('Could not verify this device.');
+      if (!valid(owner) || signingOut || localStorage.getItem(owner.key + '.endpoint') !== endpoint) return;
+      pushEnabled = true;
       update();
     }
     async function subscribe() {
@@ -367,45 +433,64 @@
       const reg = await navigator.serviceWorker.getRegistration();
       if (!reg?.active || reg.scope !== new URL('./', location.href).href)
         throw new Error('Reload Dayfold online to finish installing notifications.');
-      const key = Uint8Array.from(atob(project.vapidKey.replace(/-/g, '+').replace(/_/g, '/') + '='), (c) =>
-        c.charCodeAt(0),
-      );
+      await owner.checking;
+      if (!valid(owner) || signingOut || !owner.premium) throw sessionError();
+      const key = applicationKey();
+      const previous = localStorage.getItem(owner.key + '.endpoint');
       let sub = await reg.pushManager.getSubscription();
-      if (sub && localStorage.getItem(owner.key + '.push') !== 'yes') {
-        await sub.unsubscribe();
+      if (previous && (previous !== sub?.endpoint || !matchesKey(sub)))
+        await rpc(owner, 'dayfold_unsubscribe', { endpoint: previous });
+      if (sub && (sub.endpoint !== previous || !matchesKey(sub))) {
+        if (!(await sub.unsubscribe()) && (await reg.pushManager.getSubscription()))
+          throw new Error(
+            'Could not replace the old notification registration. Check browser permissions.',
+          );
         sub = null;
       }
       sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
       try {
+        if (signingOut || !valid(owner)) throw sessionError();
         if ((await rpc(owner, 'dayfold_subscribe', { subscription: sub.toJSON() })) !== true)
           throw new Error('The server could not enable notifications.');
+        if (signingOut || !valid(owner)) throw sessionError();
         localStorage.setItem(owner.key + '.endpoint', sub.endpoint);
         localStorage.setItem(owner.key + '.push', 'yes');
+        owner.checkedPremium = true;
+        owner.nextCheck = Date.now() + 6 * 3600000;
         pushEnabled = true;
         update();
       } catch (err) {
         await sub.unsubscribe().catch(() => {});
+        if (valid(owner)) {
+          pushEnabled = false;
+          update();
+        }
         if (err?.code === 'premium' && valid(owner)) await engine?.run();
         throw err;
       }
     }
-    async function unsubscribe(owner = account) {
+    async function unsubscribe(owner = account, checking = false) {
       if (!owner) return;
+      if (!checking) await owner.checking;
+      if (!valid(owner)) return;
+      const endpoint = localStorage.getItem(owner.key + '.endpoint');
       const reg = await navigator.serviceWorker?.getRegistration();
       const sub =
         reg?.scope === new URL('./', location.href).href ? await reg?.pushManager?.getSubscription() : null;
-      if (sub) {
-        let failed = false;
+      let failed = false;
+      if (endpoint) {
         try {
-          await rpc(owner, 'dayfold_unsubscribe', { endpoint: sub.endpoint });
+          await rpc(owner, 'dayfold_unsubscribe', { endpoint });
         } catch {
           failed = true;
         }
-        const removed = await sub.unsubscribe();
-        if (!removed && (await reg.pushManager.getSubscription()))
-          throw new Error('Unable to disable this device. Revoke notification access in browser settings.');
-        if (failed) onNotice('Device unsubscribed. The server will discard the expired subscription.');
       }
+      if (sub && sub.endpoint === endpoint) {
+        const removed = await sub.unsubscribe();
+        if (!removed && (await reg.pushManager.getSubscription())?.endpoint === endpoint)
+          throw new Error('Unable to disable this device. Revoke notification access in browser settings.');
+      }
+      if (failed) onNotice('Device unsubscribed. The server will discard the expired subscription.');
       localStorage.removeItem(owner.key + '.push');
       localStorage.removeItem(owner.key + '.endpoint');
       pushEnabled = false;
@@ -475,11 +560,7 @@
       afterEdit,
       onClose,
       backup: () => engine?.backup(),
-      resetProject: () => {
-        if (account || DayfoldConfig.url) return;
-        localStorage.removeItem(configKey);
-        location.reload();
-      },
+      resetProject: () => configure(null),
     };
   }
   globalThis.DayCloud = { create, config, personal };
