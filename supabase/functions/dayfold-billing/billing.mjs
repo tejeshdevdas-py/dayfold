@@ -93,6 +93,26 @@ function services(env, send, config) {
   return { auth, rpc, stripe };
 }
 
+// Automatic cycle invoices can still be drafts when Stripe starts a new
+// period. Anchor the allowance to the cycle, never to the delivery time.
+// Postgres separately verifies continuity with the last paid or trial period.
+function processingDeadline(sub, item) {
+  const invoice = sub.latest_invoice;
+  const start = item.current_period_start;
+  const deadline = start + 2 * 60 * 60;
+  if (
+    !Number.isSafeInteger(start) || start <= 0 ||
+    !Number.isSafeInteger(item.current_period_end) || item.current_period_end < deadline ||
+    (sub.cancel_at != null && (!Number.isSafeInteger(sub.cancel_at) || sub.cancel_at < deadline)) ||
+    sub.collection_method !== "charge_automatically" || invoice?.status !== "draft" ||
+    invoice.billing_reason !== "subscription_cycle" || invoice.collection_method !== sub.collection_method ||
+    invoice.livemode !== sub.livemode || invoice.customer !== sub.customer || invoice.currency !== "usd" ||
+    invoice.auto_advance !== true || invoice.attempt_count !== 0 || invoice.attempted !== false ||
+    !Number.isSafeInteger(invoice.created) || invoice.created < start || invoice.created >= deadline
+  ) return null;
+  return deadline;
+}
+
 // Re-fetch instead of trusting the order or payload of webhook deliveries.
 // This also catches prior subscriptions before offering anyone a second trial.
 async function subscriptions(api, customer, config) {
@@ -108,12 +128,17 @@ async function subscriptions(api, customer, config) {
   const ongoing = records.filter((s) => !["canceled", "incomplete_expired"].includes(s.status));
   const sub = ongoing.find((s) => ["active", "trialing"].includes(s.status)) || ongoing[0] || records[0];
   const item = sub?.items.data[0];
-  const eligible = sub && sub.items.data.length === 1 && item.quantity === 1 &&
+  if (sub && !/^sub_[A-Za-z0-9]{1,128}$/.test(sub.id)) throw new Error();
+  const eligible = sub && !sub.items.has_more && sub.items.data.length === 1 && item.quantity === 1 &&
     offer(item.price, config) && !sub.pause_collection;
   let state = sub?.status || "none";
   if (["active", "trialing"].includes(state) && !eligible) state = "paused";
-  if (state === "active" && sub.latest_invoice?.status !== "paid") state = "past_due";
   let expires = null;
+  if (state === "active" && sub.latest_invoice?.status !== "paid") {
+    const deadline = processingDeadline(sub, item);
+    state = deadline ? "processing" : "past_due";
+    if (deadline) expires = new Date(deadline * 1000).toISOString();
+  }
   if (state === "active" || state === "trialing") {
     let end = state === "trialing" ? sub.trial_end : item.current_period_end;
     if (sub.cancel_at) end = Math.min(end, sub.cancel_at);
@@ -123,6 +148,7 @@ async function subscriptions(api, customer, config) {
   return {
     ongoing: ongoing.length > 0,
     snapshot: {
+      subscription_key: sub?.id ?? null,
       new_state: state,
       expires,
       canceling: !!(sub?.cancel_at_period_end || sub?.cancel_at),
@@ -141,7 +167,7 @@ async function reconcile(api, customer, config, initial, initialSnapshot) {
       ? initialSnapshot
       : (await subscriptions(api, customer, config)).snapshot;
     if (
-      await api.rpc("state", {
+      await api.rpc("subscription", {
         customer_key: customer,
         expected_revision: account.revision,
         ...snapshot,

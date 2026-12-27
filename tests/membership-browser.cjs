@@ -16,7 +16,8 @@ test('membership, OAuth options, manual access, owner insights and protected Str
     channel: engine === 'chromium' ? process.env.BROWSER_CHANNEL || undefined : undefined,
   });
   t.after(() => browser.close());
-  const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const page = await browser.newPage({ serviceWorkers: 'block', reducedMotion: 'reduce', timezoneId: 'Asia/Kolkata' });
+  await page.clock.install();
   page.setDefaultTimeout(5000);
   const config = {
     url: 'https://dayfoldexample123456.supabase.co',
@@ -29,6 +30,8 @@ test('membership, OAuth options, manual access, owner insights and protected Str
   const plan = { premium: false, status: 'none', owner: false, trialUsed: false };
   const checkouts = [];
   let enabled = false;
+  let portal = false;
+  let portals = 0;
   let refreshes = 0;
   await page.route(home + 'config.js', (route) =>
     route.fulfill({
@@ -73,6 +76,7 @@ test('membership, OAuth options, manual access, owner insights and protected Str
           premium: 56,
           trials: 3,
           subscribers: 42,
+          processing: 2,
           planners: 89,
           writes: 2000,
           devices: 17,
@@ -83,8 +87,13 @@ test('membership, OAuth options, manual access, owner insights and protected Str
       if (url.pathname.endsWith('dayfold-billing') && req.postDataJSON().action === 'refresh') {
         refreshes++;
         if (refreshes === 1) return reply({ refreshed: false });
-        Object.assign(plan, { owner: true, manual: false, premium: true, status: 'trialing' });
+        if (refreshes === 2)
+          Object.assign(plan, { owner: true, manual: false, premium: true, status: 'trialing' });
         return reply({ refreshed: true });
+      }
+      if (url.pathname.endsWith('dayfold-billing') && req.postDataJSON().action === 'portal') {
+        portals++;
+        return reply({ url: 'https://billing.stripe.com.invalid/' });
       }
       if (url.pathname.endsWith('dayfold-billing') && req.postDataJSON().action === 'checkout') {
         checkouts.push(req.postDataJSON().expectedTrial);
@@ -97,7 +106,7 @@ test('membership, OAuth options, manual access, owner insights and protected Str
       if (url.pathname.endsWith('dayfold-billing'))
         return reply(
           req.postDataJSON().action === 'status'
-            ? { enabled }
+            ? { enabled, portal }
             : { url: 'https://checkout.stripe.com.invalid/' },
         );
       errors.push(url.pathname);
@@ -148,8 +157,66 @@ test('membership, OAuth options, manual access, owner insights and protected Str
   await click('mb-refresh');
   await page.getByText('Free trial.', { exact: true }).waitFor();
   assert.equal(refreshes, 2);
+
+  // A renewal already belongs to this Stripe customer. Never offer another
+  // checkout, even after the temporary entitlement expires.
+  const until = await page.evaluate(() => new Date(Date.now() + 60_000).toISOString());
+  const localDeadline = await page.evaluate((value) =>
+    new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' }).format(new Date(value)), until);
+  const panel = page.locator('#mb-content');
+  Object.assign(plan, { status: 'processing', until });
+  await click('mb-refresh');
+  await panel.getByText('Payment processing', { exact: true }).waitFor();
+  await panel.getByText(/automatic renewal/).waitFor();
+  await panel.getByText('Open Stripe portal').waitFor();
+  assert.ok((await panel.textContent()).includes(localDeadline));
+  assert.doesNotMatch(await panel.innerText(), /Renews|Last period ended|Subscription access is paused/);
+  assert.equal(await panel.locator('[data-action=mb-checkout]').count(), 0);
+  assert.equal(refreshes, 3);
+  plan.premium = false;
+  await page.clock.fastForward(61_000);
+  await panel.getByText(/confirmation window expired/).waitFor();
+  await panel.getByText('Free plan', { exact: true }).waitFor();
+  await panel.getByText('Open Stripe portal').waitFor();
+  assert.equal(refreshes, 3);
+  assert.ok((await panel.textContent()).includes(localDeadline));
+  assert.equal(await panel.locator('[data-action=mb-checkout]').count(), 0);
+  await click('mb-portal');
+  await page.getByText(/Could not open Stripe/).waitFor();
+  assert.equal(portals, 1);
+  assert.equal(page.url(), home);
+  // An unbound renewal has no temporary grant or deadline.
+  plan.until = null;
+  await click('mb-refresh');
+  await panel.locator('.mb-warning').filter({
+    hasText: /Subscription access is paused until Stripe confirms payment/,
+    hasNotText: /expired on/,
+  }).waitFor();
+  await panel.getByText('Open Stripe portal').waitFor();
+  assert.equal(await panel.locator('[data-action=mb-checkout]').count(), 0);
+  assert.doesNotMatch(await panel.innerText(), /expired on|Invalid Date/);
+  // An independent grant survives. The portal remains available even if
+  // new checkouts are disabled by the administrator.
+  Object.assign(plan, { manual: true, premium: true, until });
+  enabled = false;
+  portal = true;
+  await click('mb-refresh');
+  await panel.getByText('Dayfold Premium', { exact: true }).waitFor();
+  await panel.getByText(/granted ongoing access/).waitFor();
+  await panel.getByText(/Premium grant is separate/).waitFor();
+  await panel.getByText('Open Stripe portal').waitFor();
+  assert.equal(await panel.locator('[data-action=mb-checkout]').count(), 0);
+  Object.assign(plan, {
+    status: 'active', manual: false, until: new Date(Date.parse(until) + 30 * 86400000).toISOString(),
+  });
+  await click('mb-refresh');
+  await panel.getByText(/Monthly subscription · Renews/).waitFor();
+  assert.doesNotMatch(await panel.innerText(), /Payment processing|confirmation window expired/);
+  assert.equal(refreshes, 6);
+  assert.deepEqual(checkouts, [true, false, false]);
   await click('mb-admin');
   await page.getByText('Saved revisions').waitFor();
+  assert.equal(await panel.getByText('Processing renewals').locator('+ dd').textContent(), '2');
   assert.ok(!(await page.locator('#mb-content').innerText()).includes('member@example.test'));
   await page.setViewportSize({ width: 320, height: 750 });
   assert.ok(await page.locator('#modal').evaluate((node) => node.scrollWidth <= node.clientWidth + 1));

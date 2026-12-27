@@ -91,7 +91,7 @@
     }
     function diagnostics(){
       const a=cloud.current();
-      const report={Version:'4.0.2',Browser:navigator.onLine?'Online':'Offline','Offline cache':navigator.serviceWorker?.controller?'Active':'Unavailable',
+      const report={Version:'4.0.3',Browser:navigator.onLine?'Online':'Offline','Offline cache':navigator.serviceWorker?.controller?'Active':'Unavailable',
         Sync:a.status.state,'Live updates':a.live?'Connected':'Inactive','Web Push':a.pushEnabled?'Enabled':'Off',
         'Backup health':DayHistory.failed()?'Check storage':'No errors recorded',...counts};
       openDialog('settings v4','Diagnostics','<p>Activity in this tab. Nothing is sent to a monitoring service.</p>'+

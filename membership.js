@@ -3,6 +3,7 @@
 (() => {
   'use strict';
   const dates = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
+  const deadlines = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' });
   const counts = new Intl.NumberFormat();
   const date = (value) => dates.format(new Date(value));
   const states = {
@@ -17,7 +18,10 @@
   };
   function create(ctx) {
     const { modal, h, button, openDialog } = ctx;
-    let active;
+    let active, deadlineTimer;
+    modal.addEventListener('close', () => {
+      if (!modal.open) clearTimeout(deadlineTimer);
+    });
     const btn = (action, text, primary = false) =>
       button(action, text, '', primary ? 'primary' : 'secondary');
     const container = () => modal.querySelector('#mb-content');
@@ -32,6 +36,7 @@
       );
     }
     function begin(title) {
+      clearTimeout(deadlineTimer);
       const { userId: id, host } = ctx.cloud.current();
       openDialog(
         'settings mb-panel',
@@ -42,12 +47,26 @@
     }
     function plan(info, billing) {
       const paid = info.premium;
+      const processing = info.status === 'processing';
       const subscription = ['active', 'trialing', 'past_due', 'incomplete', 'unpaid', 'paused'].includes(
         info.status,
       );
       const trial = info.trialUsed === false;
       const actions = [];
       const lines = [];
+      let notice = '';
+      if (processing) {
+        const deadline = Date.parse(info.until);
+        let detail = 'Subscription access is paused until Stripe confirms payment.';
+        if (Number.isFinite(deadline)) {
+          const when = deadlines.format(deadline);
+          detail = deadline <= Date.now()
+            ? 'The confirmation window expired on ' + when + '. ' + detail
+            : 'If Stripe has not confirmed your automatic renewal by ' + when + ', access through your subscription will pause.';
+        }
+        if (info.manual) detail += ' Your administrator’s Premium grant is separate.';
+        notice = '<p class="mb-warning"><strong>Payment processing</strong><br>' + h(detail) + '</p>';
+      }
       if (billing.changed) lines.push('Your plan changed. Review the updated details before continuing.');
       if (info.manual)
         lines.push(
@@ -65,7 +84,7 @@
         lines.push(line + '.');
       }
       if (subscription && !info.ending) lines.push('US$4.99 per month. Cancel anytime in the Stripe portal.');
-      if (!paid && !subscription) {
+      if (!paid && !subscription && !processing) {
         if (billing.pending) {
           lines.push('Checking checkout availability…');
         } else if (billing.enabled) {
@@ -92,10 +111,13 @@
       const account = ctx.cloud.current();
       return `<section class="mb-plan"><h3>${paid ? 'Dayfold Premium' : 'Free plan'}</h3>
         <p>${h(account.email)} · ${h(new URL(account.host).hostname)}</p>
+        ${notice}
         ${lines.map((line) => '<p>' + h(line) + '</p>').join('')}
         <div class="actions">${actions.join('')}</div></section>
         <section><h3>Cloud sync & background alerts</h3>
-        <p>After subscribing, refresh access and choose a planner to sync. Signing up leaves your local tasks on this device.</p>
+        <p>${processing
+          ? 'Refresh access to check for payment confirmation. You don’t need to subscribe again.'
+          : 'After subscribing, refresh access and choose a planner to sync. Signing up leaves your local tasks on this device.'}</p>
         <div class="actions">${btn('account', 'Account')}${btn('mb-refresh', 'Refresh access')}
         ${info.owner ? btn('mb-admin', 'Owner dashboard') : ''}</div></section>`;
     }
@@ -120,6 +142,15 @@
         if (!current(token)) return;
         token.customer = !!info.customer;
         token.expectedTrial = info.trialUsed === false;
+        // Recheck the server's entitlement when the confirmation window closes.
+        if (info.status === 'processing') {
+          const remaining = Date.parse(info.until) - Date.now();
+          if (remaining > 0 && remaining < 2147483647) {
+            deadlineTimer = setTimeout(() => {
+              if (current(token) && !token.working) open();
+            }, remaining);
+          }
+        }
         if (!account.billing) {
           token.node.innerHTML = plan(info, {});
           return;
@@ -159,10 +190,11 @@
             ['Premium', data.premium],
             ['Trials', data.trials],
             ['Subscribers', data.subscribers],
+            ...(Number.isSafeInteger(data.processing) ? [['Processing renewals', data.processing]] : []),
             ['Cloud planners', data.planners],
             ['Saved revisions', data.writes],
           ])}
-          <p>Premium includes manual grants. Each account is counted once.</p></section>
+          <p>Premium includes manual grants${data.processing ? ' and temporary renewal access' : ''}. Each account is counted once.</p></section>
           <section><h3>Reminder delivery</h3><p>${counts.format(data.devices)} devices · ${counts.format(data.queued)} queued · ${counts.format(data.delayed)} delayed</p>
           ${data.delayed ? '<p class="mb-warning">Some reminders are over two minutes late. Check Cron, worker status and access grants.</p>' : ''}
           ${grid([
@@ -182,7 +214,7 @@
     async function action(el) {
       const name = el.dataset.action;
       const token = active;
-      if (!token || !current(token)) return;
+      if (!token || !current(token) || !token.node.contains(el)) return;
       if (name === 'mb-admin') return admin();
       if (name === 'mb-refresh') {
         if (token.working) return;
@@ -226,6 +258,7 @@
       open,
       action,
       reset: () => {
+        clearTimeout(deadlineTimer);
         active = null;
       },
     };

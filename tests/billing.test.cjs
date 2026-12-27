@@ -31,6 +31,7 @@ function fixture() {
   };
   const account = { customer: null, seed: 'seed', revision: 0, trialUsed: false, premium: false };
   const sub = {
+    id: 'sub_Dayfold',
     livemode: false,
     customer: 'cus_Saved',
     status: 'trialing',
@@ -68,7 +69,8 @@ function fixture() {
         if (data.link_customer) account.customer = data.link_customer;
         return reply(account);
       }
-      if (pathname.endsWith('billing_state')) {
+      if (pathname.endsWith('billing_subscription')) {
+        assert.ok(Object.hasOwn(data, 'subscription_key'));
         f.states.push(data);
         if (f.contended) {
           f.contended = false;
@@ -363,6 +365,83 @@ test('webhooks reject tampering, old signatures, future signatures and cross-mod
   assert.deepEqual(f.calls, []);
   assert.equal((await f.event({ customer: 'cus_Unknown' })).status, 200);
   assert.deepEqual(f.states, []);
+});
+
+function renewalFixture() {
+  const f = fixture();
+  const start = now() - 180;
+  f.account.customer = f.sub.customer;
+  f.plans = [f.sub];
+  f.sub.items.data[0].current_period_start = start;
+  Object.assign(f.sub, {
+    status: 'active', collection_method: 'charge_automatically',
+    latest_invoice: {
+      status: 'draft', billing_reason: 'subscription_cycle', auto_advance: true, attempt_count: 0,
+      attempted: false, customer: f.sub.customer, livemode: false, currency: 'usd', created: start + 5,
+      collection_method: 'charge_automatically',
+    },
+  });
+  return { f, start };
+}
+
+test('a draft renewal requests only two hours from the cycle boundary, even on duplicate delivery', async () => {
+  const { f, start } = renewalFixture();
+  const until = new Date((start + 7200) * 1000).toISOString();
+  for (const deliver of [() => f.event(), () => f.click('refresh'), () => f.event()]) {
+    assert.equal((await deliver()).status, 200);
+    const record = f.states.at(-1);
+    assert.equal(record.new_state, 'processing');
+    assert.equal(record.subscription_key, f.sub.id);
+    assert.equal(record.expires, until);
+  }
+  assert.equal((await f.click('checkout', { expectedTrial: false })).status, 409);
+  f.sub.latest_invoice.status = 'paid';
+  assert.equal((await f.event({ type: 'invoice.paid' })).status, 200);
+  assert.equal(f.states.at(-1).new_state, 'active');
+  assert.equal(f.states.at(-1).expires, new Date(f.sub.items.data[0].current_period_end * 1000).toISOString());
+});
+
+test('only an unattempted automatic renewal for the bound account can request temporary access', async () => {
+  for (const change of [
+    { status: 'open' }, { status: 'uncollectible' }, { status: 'void' }, { customer: 'cus_Other' },
+    { billing_reason: 'subscription_create' }, { billing_reason: 'subscription_update' },
+    { attempted: true }, { attempt_count: 1 }, { auto_advance: false }, { livemode: true },
+    { collection_method: 'send_invoice' }, { currency: 'eur' }, { created: now() - 3600 },
+    { created: now() + 7200 }, { created: undefined },
+  ]) {
+    const { f } = renewalFixture();
+    Object.assign(f.sub.latest_invoice, change);
+    assert.equal((await f.event()).status, 200);
+    assert.equal(f.states[0].expires, null);
+  }
+  for (const change of [
+    { status: 'canceled' }, { status: 'past_due' }, { status: 'unpaid' }, { status: 'incomplete' },
+    { pause_collection: {} }, { cancel_at: now() + 60 }, { collection_method: 'send_invoice' },
+  ]) {
+    const { f } = renewalFixture();
+    Object.assign(f.sub, change);
+    assert.equal((await f.event()).status, 200);
+    assert.equal(f.states[0].expires, null);
+  }
+  const { f } = renewalFixture();
+  delete f.sub.items.data[0].current_period_start;
+  assert.equal((await f.event()).status, 200);
+  assert.equal(f.states[0].expires, null);
+  delete f.sub.id;
+  assert.equal((await f.event()).status, 503);
+  assert.equal(f.states.length, 1);
+});
+
+test('an attempted charge immediately ends processing and a later successful retry restores the month', async () => {
+  const { f } = renewalFixture();
+  assert.equal((await f.event()).status, 200);
+  Object.assign(f.sub.latest_invoice, { status: 'open', attempted: true, attempt_count: 1 });
+  assert.equal((await f.event({ type: 'invoice.payment_failed' })).status, 200);
+  assert.equal(f.states.at(-1).new_state, 'past_due');
+  assert.equal(f.states.at(-1).expires, null);
+  f.sub.latest_invoice.status = 'paid';
+  assert.equal((await f.event({ type: 'invoice.paid' })).status, 200);
+  assert.equal(f.states.at(-1).new_state, 'active');
 });
 
 test('webhooks reconcile authoritative status and retry stale revisions without resurrecting access', async () => {
