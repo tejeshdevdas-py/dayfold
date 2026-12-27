@@ -28,17 +28,18 @@
         offline: 'Offline',
         error: 'Sync paused',
         syncing: 'Syncing…',
+        locked: 'Premium locked',
       })[info.status.state] || 'Account';
     const btn = (name, text, icon = '', kind = 'secondary') => button(name, text, icon, kind);
     const area = (heading, copy, actions) =>
       `<h3>${heading}</h3><p>${copy}</p><div class="actions">${actions}</div>`;
     function indicator() {
       const info = account();
-      if (!info.email) return '';
+      if (!info.email) return button('account', 'Dayfold Premium', 'lock', 'nav premium-entry');
       return button(
         'account',
         h(label(info)),
-        'cloud',
+        info.status.state === 'locked' ? 'lock' : 'cloud',
         'nav sync-indicator',
         'title="' + h(info.email) + '"',
       );
@@ -47,28 +48,48 @@
       const info = account();
       if (info.email)
         return area(
-          'Sync across devices',
+          info.premium ? 'Dayfold Premium' : 'Dayfold account',
           h(info.email) + ' · ' + h(label(info)),
-          btn('account', 'Manage sync', 'cloud'),
+          info.status.state === 'locked'
+            ? btn('account', 'View Premium', 'lock')
+            : btn('account', 'Manage sync', 'cloud'),
         );
       return area(
-        'Sync across devices',
-        'Your planner stays in this browser unless you choose to sync it.',
-        btn('account', info.configured ? 'Sign in' : 'Set up sync', 'cloud'),
+        'Free plan',
+        'Plan on this device for free. Premium adds cloud sync and background alerts.',
+        btn('account', 'View Premium', 'lock'),
+      );
+    }
+    function premiumDialog() {
+      const info = account();
+      const details = info.configured
+        ? 'Sign in to check access. Your project administrator grants Premium to individual accounts.'
+        : 'Connect a Dayfold project and sign in. The project administrator can then grant your account Premium access.';
+      openDialog(
+        'settings premium',
+        'Dayfold Premium',
+        `
+        <div class="premium-art"><span>${icon('lock', 15)} Premium features</span></div>
+        <ul class="benefits">
+          <li>${icon('cloud', 22)}<div><h3>Sync across devices</h3><p>Pick up where you left off. Offline edits sync when you reconnect.</p></div></li>
+          <li>${icon('bell', 22)}<div><h3>Background alerts</h3><p>Get reminders when Dayfold is closed on supported devices with Web Push enabled.</p></div></li>
+        </ul>
+        <p class="premium-info">${details}</p>
+        <div class="footer">${btn('close', 'Stay free', '', 'link')}<span class="space"></span>${btn('connect', info.configured ? 'Sign in' : 'Connect a project', '', 'primary')}</div>`,
       );
     }
     function alertsCard() {
       const info = account();
       const native = globalThis.Notification?.permission;
       let copy =
-        info.pushEnabled && native === 'granted'
+        info.premium && info.pushEnabled && native === 'granted'
           ? 'Background alerts are on for this device.'
           : 'Reminders appear while Dayfold is open. Import a calendar file for alerts when the app is closed.';
       let actions = '';
       if (native === 'default') actions += btn('permit-alerts', 'Allow notifications', 'bell');
       else if (native === 'denied') copy += ' Notifications are blocked in browser settings.';
       else if (native === 'granted' && !info.pushEnabled) copy += ' Browser notifications are allowed.';
-      if (info.active && info.canPush)
+      if (info.active && info.canPush && (info.premium || info.pushEnabled))
         actions += btn(
           info.pushEnabled ? 'disable-push' : 'enable-push',
           info.pushEnabled ? 'Turn off background alerts' : 'Enable background alerts',
@@ -89,7 +110,18 @@
       const pending = s.hasPending ? btn('backup-pending', 'Save pending edits', 'download') : '';
       const close = btn('settings', 'Settings', 'back', 'link');
       let main = '';
-      if (s.state === 'consent') {
+      if (s.state === 'locked') {
+        main = area(
+          'Premium locked',
+          'Ask your project administrator to enable Premium for this email, then check access again. Cloud sync and background alerts are paused.' +
+            (info.active
+              ? ' Keep editing on this device. Export a local backup before signing out.'
+              : ' Your local planner stays on this device.'),
+          btn('check-premium', 'Check access', 'repeat', 'primary') +
+            btn('cloud-export', 'Export cloud backup', 'download') +
+            (info.active ? btn('export', 'Export local backup', 'download') : ''),
+        );
+      } else if (s.state === 'consent') {
         if (s.hasRemote)
           main = area(
             'Open your cloud planner?',
@@ -163,8 +195,8 @@
       } else {
         openDialog(
           'settings account',
-          'Sign in to sync',
-          `<p>Get a sign-in email from ${h(new URL(info.host).hostname)}. A new email creates an account. You choose when to copy your planner.</p>
+          'Sign in to Dayfold',
+          `<p>Get a sign-in email from ${h(new URL(info.host).hostname)}. A new email creates a free account. Cloud sync requires Premium access from your project administrator.</p>
        <form data-account-form="login"><label>Email address<input name="email" type="email" required autocomplete="email" placeholder="name@example.com"></label>
        <button type="submit" class="primary full">Email me a sign-in link</button>
        ${info.google ? btn('google-login', 'Continue with Google', '', 'secondary full') : ''}
@@ -229,6 +261,11 @@
     async function action(el) {
       const name = el.dataset.action;
       if (name === 'account') {
+        if (!account().email) return premiumDialog();
+        accountDialog();
+        return;
+      }
+      if (name === 'connect') {
         accountDialog();
         return;
       }
@@ -281,6 +318,13 @@
             else throw new Error('No pending edits found.');
             break;
           }
+          case 'cloud-export': {
+            const snapshot = await cloud.exportCloud();
+            if (!snapshot) throw new Error('No planner has been saved to this account yet.');
+            download(JSON.stringify(snapshot, null, 2), 'cloud');
+            break;
+          }
+          case 'check-premium':
           case 'sync-now':
             await cloud.run();
             break;

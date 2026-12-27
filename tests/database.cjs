@@ -64,6 +64,7 @@ if (require.main === module)
  end$$;
  select dayfold_private.tick();
  insert into auth.users(id) values ('a0000000-0000-4000-8000-000000000001');
+ insert into dayfold_private.premium_accounts(user_id) values ('a0000000-0000-4000-8000-000000000001');
  insert into dayfold_private.planners(owner_id) values ('a0000000-0000-4000-8000-000000000001');
  insert into dayfold_private.devices(id,owner_id,endpoint,p256dh,auth_key)
  values('d0000000-0000-4000-8000-000000000001','a0000000-0000-4000-8000-000000000001','test','test','test');

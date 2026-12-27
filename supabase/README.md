@@ -1,6 +1,6 @@
 # Dayfold cloud setup
 
-Local planning works without a server. Use your own hosted Supabase project to add sign-in and sync. Add the optional worker to deliver reminders while the app is closed. Run CLI commands from the **repository root**.
+Local planning works without a server. Use your own hosted Supabase project for sign-in and Premium cloud sync. Add the optional worker for Premium reminders while the app is closed. Run CLI commands from the **repository root**.
 
 ## 1. Connect the database
 
@@ -13,7 +13,7 @@ supabase db push --remote --dry-run
 supabase db push --remote
 ```
 
-Keep the Data API enabled for `public`. Leave `dayfold_private` out of the exposed schemas. The migrations create private tables with row-level security and no direct client grants. Only authenticated accounts can use the four client RPCs. Anonymous sign-ins are rejected. The database derives ownership from the signed session and deletes the account's data when its Auth user is removed.
+Keep the Data API enabled for `public`. Leave `dayfold_private` out of the exposed schemas. The migrations create private tables with row-level security and no direct client grants. Anonymous sign-ins are rejected. The database derives ownership from the signed session and deletes the account's data when its Auth user is removed.
 
 ## 2. Configure sign-in
 
@@ -25,6 +25,26 @@ Keep the Data API enabled for `public`. Leave `dayfold_private` out of the expos
 The [client's content security policy](../index.html) permits network connections to its own origin and `https://*.supabase.co`. Dayfold loads the bundled Auth client from the same origin. Use the standard hosted Project URL. Custom API domains and local Supabase endpoints require changing both the client URL checks and CSP.
 
 **Keep server credentials out of your web root, repository and browser.** Only the project URL, publishable key, public VAPID key and Google toggle belong in the static configuration. The database stores readable task data. Project administrators with privileged access can read it.
+
+### Manage Premium access
+
+**New and existing accounts start without Premium.** The migration keeps existing planners and device registrations. After the user signs in, copy their UUID from Authentication → Users. As the database owner, replace `USER_UUID` and run the following in the SQL editor to grant or renew 30 days. Use `null` in place of the expiry expression for indefinite access.
+
+```sql
+insert into dayfold_private.premium_accounts (user_id, expires_at)
+values ('USER_UUID', now() + interval '30 days')
+on conflict (user_id) do update set expires_at = excluded.expires_at;
+```
+
+To revoke access while preserving the planner, run this separately.
+
+```sql
+delete from dayfold_private.premium_accounts where user_id = 'USER_UUID';
+```
+
+Grants are manual. There is no payment processing. The signed-in user's `dayfold_premium()` reports current access. Without an active grant, `dayfold_read`, `dayfold_write` and `dayfold_subscribe` fail with SQLSTATE `42501`. Users can still call `dayfold_export()` to retrieve their own last synced planner or `null`, and `dayfold_unsubscribe` to remove a device.
+
+On upgrades, apply the migrations first. For background reminders, redeploy the worker and rerun [schedule.sql](schedule.sql). The queue checks Premium when claiming jobs and again before dispatch. A notification already sent to a provider may still arrive after revocation.
 
 ## 3. Optional closed-app reminders
 
@@ -73,7 +93,7 @@ Set `vapidKey` to the 87-character **public** key, then enable notifications on 
 
 ## 4. Verify
 
-Run [planner.sql](tests/planner.sql) only on a fresh, **disposable** migrated database as `postgres`. It creates two temporary test accounts and rolls back. The tests cover anonymous access, per-account isolation, stale revisions, subscription ownership, scheduling, retries and cleanup. The Deno tests generate encrypted requests in memory using a fake provider. They send no messages.
+Run [planner.sql](tests/planner.sql) only on a fresh, **disposable** migrated database as `postgres`. It creates two temporary test accounts and rolls back. The tests cover account isolation, Premium grants, expiry, revocation, backup access, stale revisions, subscription ownership, scheduling, retries and cleanup. The Deno tests generate encrypted requests in memory using a fake provider. They send no messages.
 
 ```sh
 psql -v ON_ERROR_STOP=1 -f supabase/tests/planner.sql
@@ -81,7 +101,7 @@ deno check --config supabase/deno.json supabase/functions/dayfold-reminders/inde
 deno test --config supabase/deno.json --allow-env supabase/tests/worker_test.ts
 ```
 
-For the database test, point `psql` at the disposable instance using its usual connection environment variables. After deployment, sign in on two browsers with the same test account, create a task on one and verify it appears on the other. Schedule a real task a few minutes ahead and close the subscribed client. Confirm delivery and check that completing another scheduled task before its reminder prevents delivery. Check Cron history and Edge Function status codes if a reminder is missing. Avoid logging subscription URLs, payloads, request headers and secrets.
+For the database test, point `psql` at the disposable instance using its usual connection environment variables. After deployment, sign in on two browsers with the same Premium test account, create a task on one and verify it appears on the other. Schedule a real task a few minutes ahead and close the subscribed client. Confirm delivery and check that completing another scheduled task before its reminder prevents delivery. Check Cron history and Edge Function status codes if a reminder is missing. Avoid logging subscription URLs, payloads, request headers and secrets.
 
 ## Data and delivery behavior
 

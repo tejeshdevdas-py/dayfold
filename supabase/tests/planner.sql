@@ -16,6 +16,31 @@ create function pg_temp.device() returns jsonb language sql as $$
     'keys',jsonb_build_object('auth',repeat('A',22),'p256dh','B' || repeat('A',86)))
 $$;
 
+create function pg_temp.check_locked() returns void language plpgsql as $$
+begin
+  perform pg_temp.check_that(public.dayfold_premium() is false, 'no active Premium');
+  begin
+    perform public.dayfold_read();
+    raise exception 'Premium read accepted';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.dayfold_write(0,'{"version":1,"projects":[],"tasks":[]}');
+    raise exception 'Premium write accepted';
+  exception when sqlstate '42501' then null;
+  end;
+  begin
+    perform public.dayfold_subscribe(pg_temp.device());
+    raise exception 'Premium device registration accepted';
+  exception when sqlstate '42501' then null;
+  end;
+end
+$$;
+
+select pg_temp.check_that(not has_function_privilege('anon','public.dayfold_export()','execute'), 'anonymous export');
+select pg_temp.check_that(not has_function_privilege('anon','public.dayfold_premium()','execute'), 'anonymous status');
+select pg_temp.check_that(not has_function_privilege('authenticated','public.dayfold_eligible(uuid[])','execute'), 'delivery eligibility access');
+select pg_temp.check_that(not has_table_privilege('authenticated','dayfold_private.premium_accounts','insert'), 'no self-grants');
 select pg_temp.check_that(not has_function_privilege('anon','public.dayfold_read()','execute'), 'anonymous read');
 select pg_temp.check_that(not has_function_privilege('anon','public.dayfold_write(bigint,jsonb)','execute'), 'anonymous write');
 select pg_temp.check_that(not has_function_privilege('authenticated','public.dayfold_claim()','execute'), 'claim access');
@@ -30,7 +55,19 @@ begin
 exception when insufficient_privilege then null;
 end
 $$;
+-- Client-supplied profile metadata cannot unlock Premium.
+set local request.jwt.claims = '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated","user_metadata":{"premium":true}}';
+select pg_temp.check_locked();
+select pg_temp.check_that(public.dayfold_export() is null, 'no backup yet');
+select pg_temp.check_that(public.dayfold_unsubscribe(pg_temp.device()->>'endpoint'), 'free unsubscribe');
+reset role;
+select pg_temp.check_that(not exists(select from dayfold_private.planners), 'no accidental planner creation');
+insert into dayfold_private.premium_accounts(user_id,expires_at) values
+  ('a0000000-0000-4000-8000-000000000001',null),
+  ('b0000000-0000-4000-8000-000000000002',now() + interval '1 day');
+set local role authenticated;
 set local request.jwt.claims = '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+select pg_temp.check_that(public.dayfold_premium(), 'perpetual grant');
 select pg_temp.check_that(public.dayfold_read() = '{"revision":0,"planner":null}', 'first read');
 
 do $$
@@ -76,6 +113,8 @@ end
 $$;
 
 set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}';
+select pg_temp.check_that(public.dayfold_premium(), 'time-limited grant');
+select pg_temp.check_that(public.dayfold_export() is null, 'other backup hidden');
 select pg_temp.check_that(public.dayfold_read() = '{"revision":0,"planner":null}', 'other planner hidden');
 select pg_temp.check_that(public.dayfold_write(0,'{"version":1,"projects":[],"tasks":[]}') =
   '{"revision":1,"ok":true}', 'independent revisions');
@@ -94,21 +133,33 @@ select pg_temp.check_that((select count(*)=2 from dayfold_private.deliveries), '
 grant usage on schema dayfold_private to authenticated;
 grant select on all tables in schema dayfold_private to authenticated;
 set local role authenticated;
+select pg_temp.check_that(not exists(select from dayfold_private.premium_accounts), 'RLS on Premium');
 select pg_temp.check_that(not exists(select from dayfold_private.planners), 'RLS on planners');
 select pg_temp.check_that(not exists(select from dayfold_private.devices), 'RLS on devices');
 select pg_temp.check_that(not exists(select from dayfold_private.deliveries), 'RLS on deliveries');
 
+reset role;
+update dayfold_private.premium_accounts set expires_at = statement_timestamp();
+set local role authenticated;
+select pg_temp.check_locked();
+select pg_temp.check_that(public.dayfold_export() = '{"version":1,"projects":[],"tasks":[]}', 'expired backup contains own data only');
+set local role service_role;
+select pg_temp.check_that(not exists(select from public.dayfold_claim()), 'expired reminders cannot be claimed');
+reset role;
+update dayfold_private.premium_accounts set expires_at = null where user_id = 'a0000000-0000-4000-8000-000000000001';
 set local role service_role;
 do $$
 declare
   job record;
 begin
   select * into strict job from public.dayfold_claim();
+  perform pg_temp.check_that(public.dayfold_eligible(array[job.lease]) = jsonb_build_array(job.lease), 'live lease eligible');
   perform pg_temp.check_that(job.payload->>'id' = 'task' and job.payload->>'title' = 'Phone the dentist', 'payload');
   perform pg_temp.check_that((job.payload->>'at')::bigint =
     (extract(epoch from date_trunc('minute',now()) - interval '1 minute')*1000)::bigint, 'UTC epoch milliseconds');
   perform pg_temp.check_that(not exists(select from public.dayfold_claim()), 'no double claim');
   perform public.dayfold_finish(jsonb_build_array(jsonb_build_object('lease',job.lease,'outcome','retry')));
+  perform pg_temp.check_that(public.dayfold_eligible(array[job.lease]) = '[]', 'old lease ineligible');
   perform pg_temp.check_that(not exists(select from public.dayfold_claim()), 'retry backoff');
   perform public.dayfold_finish(jsonb_build_array(jsonb_build_object('lease',job.lease,'outcome','expired')));
 end
@@ -142,4 +193,24 @@ select public.dayfold_finish(jsonb_agg(jsonb_build_object('lease',lease,'outcome
 reset role;
 select pg_temp.check_that(not exists(select from dayfold_private.devices), 'expired device removed');
 select pg_temp.check_that(not exists(select from dayfold_private.deliveries), 'device removal cascades');
+
+-- Expiry or revocation between claiming a job and contacting its provider.
+set local role authenticated;
+select public.dayfold_subscribe(pg_temp.device());
+set local role service_role;
+select set_config('test.lease', (select lease::text from public.dayfold_claim()), true);
+reset role;
+update dayfold_private.premium_accounts set expires_at = now() - interval '1 second';
+set local role service_role;
+select pg_temp.check_that(public.dayfold_eligible(array[current_setting('test.lease')::uuid]) = '[]', 'expired grant blocks dispatch');
+reset role;
+delete from dayfold_private.premium_accounts;
+set local role service_role;
+select pg_temp.check_that(public.dayfold_eligible(array[current_setting('test.lease')::uuid]) = '[]', 'revocation blocks dispatch');
+set local role authenticated;
+select pg_temp.check_locked();
+select pg_temp.check_that(public.dayfold_export()#>>'{tasks,0,id}' = 'task', 'revoked backup preserved');
+select pg_temp.check_that(public.dayfold_unsubscribe(pg_temp.device()->>'endpoint'), 'revoked account can unsubscribe');
+reset role;
+select pg_temp.check_that(not exists(select from dayfold_private.devices), 'unsubscribed after revocation');
 rollback;

@@ -17,7 +17,7 @@ function invocation(token = secret, method = "POST") {
   });
 }
 
-function queue(status = 201, destination = endpoint) {
+function queue(status = 201, destination = endpoint, authorized = true) {
   const calls: string[] = [];
   let outcome: unknown;
   let sent: Request | undefined;
@@ -30,6 +30,10 @@ function queue(status = 201, destination = endpoint) {
         subscription: { endpoint: destination, keys },
         payload: { id: "task", title: "Test reminder", at: Date.now() - 15000 },
       }]);
+    }
+    if (name === "dayfold_eligible") {
+      check(JSON.stringify(args?.leases) === '["test"]', "recheck the claimed lease");
+      return Promise.resolve(authorized ? ["test"] : []);
     }
     if (name === "dayfold_finish") {
       outcome = (args?.results as { outcome: string }[])[0].outcome;
@@ -83,6 +87,12 @@ Deno.test("generate a real encrypted, signed push and acknowledge only its lease
   check(sent?.headers.get("content-encoding") === "aes128gcm", "encrypted");
   check(!(await sent?.text())?.includes("Test reminder"), "no plaintext title");
   check(!JSON.stringify(await response.json()).includes("testing"), "no endpoint disclosure");
+});
+
+Deno.test("skip a claimed delivery if Premium expires before dispatch", async () => {
+  const q = queue(201, endpoint, false);
+  const response = await q.run(invocation());
+  check(response.ok && q.outcome() === "discard" && !q.sent(), "expired Premium");
 });
 
 Deno.test("do not contact untrusted destinations even if stored in a queue", async () => {

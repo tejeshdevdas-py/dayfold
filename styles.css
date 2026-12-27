@@ -1457,6 +1457,70 @@ h3 {
   color: var(--blue);
   font-size: 13px;
 }
+#side .premium-entry {
+  color: #705023;
+}
+.premium-entry .icon {
+  color: #a76b11;
+}
+.premium-art {
+  display: flex;
+  align-items: center;
+  min-height: 100px;
+  padding: 14px;
+  background: #edf3ff url('./landscape.svg') no-repeat bottom right / auto 96%;
+  border-radius: 12px;
+}
+.premium-art span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 11px;
+  color: #714506;
+  background: #fff3d4;
+  border: 1px solid #f7deaa;
+  border-radius: 20px;
+  font-size: 12px;
+  font-weight: 610;
+}
+.benefits {
+  display: grid;
+  gap: 18px;
+  list-style: none;
+  margin: 22px 0;
+  padding: 0;
+}
+.benefits li {
+  display: flex;
+  align-items: start;
+  gap: 14px;
+}
+.benefits .icon {
+  flex: none;
+  color: var(--blue);
+}
+.benefits p {
+  margin: 3px 0 0;
+}
+.settings .premium-info {
+  padding: 13px 15px;
+  background: var(--side);
+  border-radius: 10px;
+  color: #515c72;
+  font-size: 13px;
+}
+@media (max-width: 375px) {
+  .premium .footer {
+    flex-wrap: wrap-reverse;
+    justify-content: center;
+  }
+  .premium .footer .space {
+    display: none;
+  }
+  .premium .footer .primary {
+    width: 100%;
+  }
+}
 #toast {
   overflow-wrap: anywhere;
 }

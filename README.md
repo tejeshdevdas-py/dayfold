@@ -22,15 +22,31 @@ Daily, weekday, weekly and monthly repeats create the next occurrence when you c
 
 Give a task a date and time, then choose when to be reminded. Dayfold saves the time zone shown in the editor. While the planner is open, a reminder can appear inside the app. Choose **Settings → Allow notifications** for browser alerts on supported devices. Sleeping devices and suspended tabs can delay alerts.
 
-For alerts when Dayfold is closed, choose **Settings → Export calendar** and import the file into a calendar with alerts enabled. This copies future reminders once. Later edits and new occurrences need a new export. With a configured [Web Push worker](supabase/README.md), you can instead choose **Enable background alerts** on each supported device.
+For alerts when Dayfold is closed, choose **Settings → Export calendar** and import the file into a calendar with alerts enabled. This copies future reminders once. Later edits and new occurrences need a new export. Premium accounts with a configured [Web Push worker](supabase/README.md) can choose **Enable background alerts** on each supported device.
 
-## Optional sync
+## Free and Premium
 
-The public app starts in local mode. It includes no shared account service. To sync your own devices, [set up a Supabase project](supabase/README.md) once, then use **Settings → Set up sync** in each browser. Enter only the public settings of a project you trust. Sign in by email or use Google if enabled by the project owner.
+| Feature | Free | Premium |
+| --- | --- | --- |
+| Local planning, recurring tasks and offline use | Yes | Yes |
+| In-app reminders and calendar export | Yes | Yes |
+| Backups and access to your saved data | Yes | Yes |
+| Cloud sync across devices | Locked | Yes |
+| Background notifications | Locked | With a configured Web Push worker |
+
+The public app starts in free mode. It includes no shared account service or payment collection. The project administrator [grants Premium to individual accounts](supabase/README.md#manage-premium-access) for a fixed period or indefinitely. The database checks access on each sync request and before background delivery.
+
+1. Choose **Dayfold Premium → Connect a project**. Enter the public connection settings from a project you trust, or [set up your own](supabase/README.md). If a project is already configured, choose **Sign in**.
+2. Sign in by email or use Google if enabled by the project owner. Signing in alone creates no Premium grant.
+3. After the administrator enables Premium, choose **Check access**. Review the planner you want to sync.
 
 Signing in lets you review the next step. **Start sync** copies your tasks and projects to an empty account and leaves untouched examples behind. **Open cloud planner** opens an existing account in its own workspace. Your original local planner stays separate and reappears when you sign out.
 
 You can work offline after connecting. Dayfold checks for changes when you reconnect, return to the app or choose **Sync now**, and once a minute while running. Independent changes merge automatically. If both devices change the same item, review the conflicts and save a copy of pending edits before choosing which version to keep. Wait for **Synced** before signing out or clearing browser data.
+
+If Premium expires, cloud sync and background alerts pause. Your device copy stays editable. **Premium locked → Export cloud backup** retrieves the last synced planner for your account. **Settings → Export backup** saves the current device copy, including unsynced edits. After renewal, choose **Check access** to resume sync.
+
+**Upgrading a self-hosted project from 2.0** requires the new database migration before using the 2.1 client. Review the [upgrade and grant instructions](supabase/README.md#manage-premium-access) first. Existing accounts require a grant to resume cloud features. The source remains MIT licensed.
 
 ## Your data
 

@@ -28,7 +28,11 @@ declare
   token text;
 begin
   delete from dayfold_private.deliveries where due_at <= now() - interval '15 minutes';
-  if not exists (select from dayfold_private.deliveries where available_at <= now() and attempts < 5) then
+  if not exists (
+    select from dayfold_private.deliveries q
+    join dayfold_private.devices d on d.id = q.device_id
+    where q.available_at <= now() and q.attempts < 5 and dayfold_private.has_premium(d.owner_id)
+  ) then
     return;
   end if;
   select decrypted_secret into strict project_url from vault.decrypted_secrets where name = 'dayfold_project_url';

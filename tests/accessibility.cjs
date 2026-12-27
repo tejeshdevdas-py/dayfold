@@ -53,6 +53,8 @@ test('Keyboard navigation, responsive layout and accessibility', async (t) => {
   await page.locator('[data-action=settings]').click();
   await t.test('Settings', () => audit('Settings'));
   await page.locator('#account-card [data-action=account]').click();
+  await t.test('Premium overview', () => audit('Premium overview'));
+  await page.locator('#modal [data-action=connect]').click();
   await t.test('Set up sync', () => audit('Connection settings'));
   await page.keyboard.press('Escape');
   for (const width of [1440, 1024, 768, 390, 375, 360, 320]) {
@@ -74,4 +76,11 @@ test('Keyboard navigation, responsive layout and accessibility', async (t) => {
   await t.test('Mobile Today', () => audit('Mobile Today'));
   await page.locator('#main [data-action=panel]').click();
   await t.test('Mobile navigation', () => audit('Mobile navigation'));
+  await page.locator('#account-indicator button').click();
+  await t.test('Mobile Premium lock', async () => {
+    await layout();
+    await audit('Mobile Premium');
+    await page.locator('#modal [data-action=close]').filter({ hasText: 'Stay free' }).click();
+    assert.equal(await page.locator('#modal').isVisible(), false);
+  });
 });

@@ -850,7 +850,7 @@
       ? 'Set a date and time to enable reminders.'
       : timeZone +
         ' · ' +
-        (cloud.current().pushEnabled
+        (cloud.current().premium && cloud.current().pushEnabled
           ? 'Background alerts on this device.'
           : 'Open Dayfold for alerts. More options in Settings.');
     f.repeat.disabled = !scheduled || !!draft.nextId;
@@ -1030,7 +1030,7 @@
  <div class="actions">${button('export', 'Export backup', 'download', 'secondary')}${button('import', 'Import backup', 'upload', 'secondary')}</div>
  <input id="import" type="file" accept=".json,application/json" hidden></section>
  ${samples ? `<section><h3>Sample planner</h3><p>Remove the example tasks and unused sample projects. Tasks you created or edited will stay.</p>${button('remove-samples', 'Clear sample data', 'trash', 'secondary danger')}</section>` : ''}
- <section><h3>Dayfold 2.0</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
+ <section><h3>Dayfold 2.1</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
     );
   }
   function help() {

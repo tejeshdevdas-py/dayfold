@@ -381,6 +381,9 @@
       } catch (error) {
         if (signal.aborted) return status;
         if (phase === 'network') {
+          if (error?.code === 'premium') {
+            return report('locked', 'Premium access is required to sync.', { code: 'premium' });
+          }
           if (error?.status === 401 || error?.status === 403 || error?.code === 'auth') {
             return report('error', 'Sign in again to sync.', { code: 'auth' });
           }
@@ -442,7 +445,7 @@
     function resume() {
       // Re-rendering a consent prompt on focus can interrupt the user's
       // response. resolve() always fetches and checks the presented data again.
-      if (!prompt) run();
+      if (!prompt && status.state !== 'locked') run();
     }
 
     function start() {
@@ -476,7 +479,10 @@
       return signal.aborted ? null : normalize(record?.pending ?? null);
     }
 
-    return { start, stop, run, mark: run, resolve, backup, getStatus: () => status };
+    // The local snapshot stays writable while locked. The next explicit
+    // recheck checkpoints the latest edits before reaching the network.
+    const mark = () => (status.state === 'locked' ? Promise.resolve(status) : run());
+    return { start, stop, run, mark, resolve, backup, getStatus: () => status };
   }
 
   globalThis.DaySync = Object.freeze({ create, merge, forget });

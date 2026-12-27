@@ -1,6 +1,6 @@
 {
   "name": "dayfold-planner",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "A local-first daily planner for tasks, checklists and projects",
   "license": "MIT",
   "private": true,

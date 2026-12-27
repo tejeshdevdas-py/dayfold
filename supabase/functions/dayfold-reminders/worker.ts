@@ -98,9 +98,13 @@ export async function run(
     const jobs = await rpc("dayfold_claim") as Job[];
     const results: { lease: string; outcome: Outcome }[] = [];
     for (let i = 0; i < jobs.length; i += 6) {
+      const batch = jobs.slice(i, i + 6);
+      const eligible = await rpc("dayfold_eligible", { leases: batch.map((job) => job.lease) });
+      if (!Array.isArray(eligible)) throw new Error("Missing delivery authorization");
       await Promise.all(
-        jobs.slice(i, i + 6).map(async (job) => {
-          results.push({ lease: job.lease, outcome: await deliver(job, config, send) });
+        batch.map(async (job) => {
+          const outcome = eligible.includes(job.lease) ? await deliver(job, config, send) : "discard";
+          results.push({ lease: job.lease, outcome });
         }),
       );
     }

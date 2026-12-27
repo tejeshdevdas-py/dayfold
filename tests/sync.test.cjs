@@ -161,6 +161,33 @@ async function connected(f) {
   return engine;
 }
 
+test('revocation on a write pauses sync until an explicit recheck and preserves subsequent edits', async () => {
+  const f = fixture();
+  (await connected(f)).stop();
+  let allowed = false,
+    calls = 0;
+  const engine = f.engine({
+    async writeRemote(...args) {
+      calls++;
+      if (!allowed) throw Object.assign(new Error('private details'), { code: 'premium' });
+      return f.options.writeRemote(...args);
+    },
+  });
+  f.local = plan(task('one'));
+  const result = await engine.start();
+  assert.equal(result.state, 'locked');
+  assert.doesNotMatch(result.message, /private details/);
+  f.local = plan(task('two'));
+  assert.equal((await engine.mark()).state, 'locked');
+  assert.equal(calls, 1);
+  assert.deepEqual(f.remote, base);
+  allowed = true;
+  assert.equal((await engine.run()).state, 'synced');
+  assert.deepEqual(f.remote, f.local);
+  assert.equal(calls, 2);
+  engine.stop();
+});
+
 test('first upload requires consent and permits copying the local planner at confirmation time', async () => {
   const f = fixture(null);
   const engine = f.engine();

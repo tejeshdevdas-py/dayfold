@@ -75,6 +75,7 @@
         host: project?.url,
         managed: !!DayfoldConfig.url,
         google: project?.google,
+        premium: account?.premium === true,
         canPush: !!project?.vapidKey,
         pushEnabled,
         email: account?.email,
@@ -94,6 +95,12 @@
     }
     function sessionError() {
       return errorWithStatus(401, 'Sign in again to continue.');
+    }
+    function premiumRequired(owner) {
+      if (valid(owner)) owner.premium = false;
+      return Object.assign(new Error('Premium access is required for cloud sync and background alerts.'), {
+        code: 'premium',
+      });
     }
     async function rpc(owner, name, args = {}, signal) {
       if (!valid(owner)) throw sessionError();
@@ -118,6 +125,8 @@
           cache: 'no-store',
           redirect: 'error',
         });
+        if (result.status === 403 && ['dayfold_read', 'dayfold_write', 'dayfold_subscribe'].includes(name))
+          throw premiumRequired(owner);
         if (!result.ok)
           throw errorWithStatus(
             result.status,
@@ -130,6 +139,21 @@
         clearTimeout(timer);
         signal?.removeEventListener('abort', abort);
       }
+    }
+    // Verify new sessions before fetching a snapshot. All subsequent requests
+    // also enforce access in PostgreSQL, including changes made by older clients.
+    async function readCloud(owner, signal) {
+      if (!owner.premium) {
+        const access = await rpc(owner, 'dayfold_premium', {}, signal);
+        if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
+        if (access !== true) throw premiumRequired(owner);
+        owner.premium = true;
+      }
+      return rpc(owner, 'dayfold_read', {}, signal);
+    }
+    async function exportCloud() {
+      const planner = await rpc(account, 'dayfold_export');
+      return planner === null ? null : DayModel.validate(planner);
     }
     function activate(owner) {
       if (!valid(owner) || owner.active || busy() || !localStorage.getItem(owner.key)) return;
@@ -180,7 +204,7 @@
         key,
         read,
         validate: DayModel.validate,
-        fetchRemote: (signal) => rpc(owner, 'dayfold_read', {}, signal),
+        fetchRemote: (signal) => readCloud(owner, signal),
         writeRemote: (revision, planner, signal) =>
           rpc(owner, 'dayfold_write', { expected_revision: revision, new_planner: planner }, signal),
         apply: (next, expected, signal) =>
@@ -296,6 +320,7 @@
     async function choose(choice, reviewedGuest) {
       const owner = account;
       if (!owner || !engine || !['remote', 'local'].includes(choice)) return;
+      if (!owner.premium) throw premiumRequired(owner);
       if (status.state === 'consent' && choice === 'local' && !status.hasLocal) {
         await lock(() => {
           if (!valid(owner)) throw sessionError();
@@ -332,6 +357,7 @@
     }
     async function subscribe() {
       const owner = account;
+      if (!owner?.premium) throw premiumRequired(owner);
       if (!owner?.active || !project.vapidKey)
         throw new Error('Connect a planner and configure a public Web Push key first.');
       if (!navigator.serviceWorker || !window.PushManager || !window.Notification)
@@ -359,6 +385,7 @@
         update();
       } catch (err) {
         await sub.unsubscribe().catch(() => {});
+        if (err?.code === 'premium' && valid(owner)) await engine?.run();
         throw err;
       }
     }
@@ -399,17 +426,22 @@
           engine?.start();
           throw new Error('Sign-out could not finish. Reconnect and try again.');
         }
-        detach();
-        // A second tab may have saved after confirmation, while logout was
-        // in flight. Preserve its edits and journal for the next sign-in.
-        const kept = await lock(() => {
-          if (localStorage.getItem(owner.key) !== expected) return true;
-          localStorage.removeItem(owner.key + '.linked');
-          localStorage.removeItem(owner.key);
-          return false;
-        });
-        if (!kept) await DaySync.forget(owner.key);
-        return { kept };
+        try {
+          // A second tab may have saved after confirmation, while logout was
+          // in flight. Preserve its edits and journal for the next sign-in.
+          const kept = await lock(() => {
+            if (localStorage.getItem(owner.key) !== expected) return true;
+            localStorage.removeItem(owner.key + '.linked');
+            localStorage.removeItem(owner.key);
+            return false;
+          });
+          if (!kept) await DaySync.forget(owner.key);
+          return { kept };
+        } finally {
+          // Only show the guest workspace after cleanup. Otherwise reloading
+          // as soon as the guest appears can cancel the pending storage lock.
+          detach();
+        }
       } finally {
         signingOut = false;
       }
@@ -424,6 +456,7 @@
       unsubscribe: () => unsubscribe(),
       choose,
       run: () => engine?.run(),
+      exportCloud,
       afterEdit,
       onClose,
       backup: () => engine?.backup(),

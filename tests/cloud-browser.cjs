@@ -3,6 +3,7 @@
 // migrations. The simulated email service and HTTP adapter never send data.
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
+const { text } = require('node:stream/consumers');
 const { test } = require('node:test');
 const { chromium, webkit, firefox } = require('playwright');
 const appServer = require('../tools/serve.cjs');
@@ -19,8 +20,8 @@ const apiToken = 'dayfold-simulated-access';
 const engine = process.env.BROWSER || 'chromium';
 
 test(
-  'Guest migration, isolated devices, offline conflicts and sign-out in ' + engine,
-  { timeout: 85000 },
+  'Premium access, guest migration, offline conflicts, expiry and sign-out in ' + engine,
+  { timeout: 100000 },
   async (t) => {
     const server = appServer().listen(0, '127.0.0.1');
     t.after(() => server.close());
@@ -32,7 +33,8 @@ test(
     });
     t.after(() => browser.close());
     const failures = [],
-      requests = [];
+      requests = [],
+      denied = [];
     const db = await createDatabase();
     t.after(() => db.close());
     await db.query('insert into auth.users(id) values ($1)', [user.id]);
@@ -42,6 +44,20 @@ test(
         "'",
     );
     const read = async () => (await db.query('select public.dayfold_read() as planner')).rows[0].planner;
+    async function premium(enabled) {
+      // Only a database administrator can change the entitlement. Restore the
+      // authenticated role before servicing the next simulated browser call.
+      await db.transaction(async (tx) => {
+        await tx.exec('reset role');
+        await tx.query(
+          `insert into dayfold_private.premium_accounts(user_id, expires_at)
+           values ($1, case when $2::boolean then null else now() - interval '1 minute' end)
+           on conflict (user_id) do update set expires_at = excluded.expires_at`,
+          [user.id, enabled],
+        );
+        await tx.exec('set role authenticated');
+      });
+    }
     async function device() {
       const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
       const page = await ctx.newPage();
@@ -89,14 +105,27 @@ test(
           if (onLogout) await onLogout();
           return reply({}, 204);
         }
-        if (path === '/rest/v1/rpc/dayfold_read') return reply(await read());
-        if (path === '/rest/v1/rpc/dayfold_write') {
-          const { expected_revision, new_planner } = req.postDataJSON();
-          const result = await db.query('select public.dayfold_write($1, $2::jsonb) as result', [
-            expected_revision,
-            JSON.stringify(new_planner),
-          ]);
-          return reply(result.rows[0].result);
+        try {
+          if (path === '/rest/v1/rpc/dayfold_premium')
+            return reply((await db.query('select public.dayfold_premium() as active')).rows[0].active);
+          if (path === '/rest/v1/rpc/dayfold_export')
+            return reply((await db.query('select public.dayfold_export() as planner')).rows[0].planner);
+          if (path === '/rest/v1/rpc/dayfold_read') return reply(await read());
+          if (path === '/rest/v1/rpc/dayfold_write') {
+            const { expected_revision, new_planner } = req.postDataJSON();
+            const result = await db.query('select public.dayfold_write($1, $2::jsonb) as result', [
+              expected_revision,
+              JSON.stringify(new_planner),
+            ]);
+            return reply(result.rows[0].result);
+          }
+        } catch (error) {
+          if (error.code === '42501') {
+            denied.push(path);
+            return reply({ code: error.code, message: error.message }, 403);
+          }
+          failures.push(path + ': ' + error.message);
+          return reply({}, 500);
         }
         failures.push('Unexpected request ' + path);
         return reply({}, 404);
@@ -114,9 +143,10 @@ test(
         await page.getByText(title, { exact: true }).first().waitFor();
       };
       const close = () => page.keyboard.press('Escape');
-      async function signIn() {
+      async function signIn(expected = 'Review sync') {
         await click('#side [data-action=settings]');
-        await press('account');
+        await click('#account-card [data-action=account]');
+        await press('connect');
         await page.locator('[name=url]').fill(provider);
         await page.locator('[name=publishableKey]').fill(projectKey);
         await click('[data-account-form=configure] button[type=submit]');
@@ -124,7 +154,7 @@ test(
         await click('[data-account-form=login] button[type=submit]');
         await page.locator('[name=otp]').fill('12345678');
         await click('[data-account-form=verify] button[type=submit]');
-        await sync('Review sync');
+        await sync(expected);
       }
       const edit = async (title, next) => {
         await page.locator('.row .task-title').filter({ hasText: title }).first().click();
@@ -158,7 +188,15 @@ test(
       b = await device();
     await a.add('Plan the workshop');
     assert.equal(requests.length, 0, 'Guest planner contacted cloud');
-    await a.signIn();
+    await a.signIn('Premium locked');
+    assert.deepEqual(
+      requests.filter((path) => path.startsWith('/rest/v1/rpc/')),
+      ['/rest/v1/rpc/dayfold_premium'],
+      'An unentitled sign-in must not read or upload planner data',
+    );
+    await premium(true);
+    await a.press('check-premium');
+    await a.sync('Review sync');
     assert.equal((await read()).revision, 0, 'No upload before explicit consent');
     // A second tab changes the guest after the consent dialog has appeared.
     const writer = await a.page.context().newPage();
@@ -223,6 +261,33 @@ test(
     await a.page.getByText('Offline title', { exact: true }).waitFor();
     const accountKey = 'dayfold.auth.dayfoldexample123456.planner.' + user.id;
     assert.equal(await b.page.evaluate((key) => localStorage.getItem(key), accountKey), null);
+    // Let PostgreSQL revoke a running session. An edit made before the client
+    // learns about expiry must stay local, and the cloud copy remains portable.
+    const beforeExpiry = await read();
+    const writes = () => requests.filter((path) => path === '/rest/v1/rpc/dayfold_write').length;
+    const priorWrites = writes();
+    await premium(false);
+    await a.edit('Offline title', 'Changes made after expiry');
+    await a.sync('Premium locked');
+    assert.ok(denied.includes('/rest/v1/rpc/dayfold_read'), 'Expected a server-side entitlement denial');
+    assert.equal(writes(), priorWrites, 'The client tried to write after a denied read');
+    const retained = await a.page.evaluate((key) => JSON.parse(localStorage.getItem(key)), accountKey);
+    assert.deepEqual(
+      retained.tasks.map((task) => task.title),
+      ['Keep this other task', 'Changes made after expiry'],
+    );
+    await a.page.locator('#account-indicator button').click();
+    const [download] = await Promise.all([
+      a.page.waitForEvent('download', { timeout: 7500 }),
+      a.page.locator('#account-details [data-action=cloud-export]').click(),
+    ]);
+    assert.ok(requests.includes('/rest/v1/rpc/dayfold_export'));
+    assert.deepEqual(JSON.parse(await text(await download.createReadStream())), beforeExpiry.planner);
+    await premium(true);
+    await a.press('check-premium');
+    await a.sync('Synced');
+    assert.deepEqual((await read()).planner, retained, 'Renewal lost the local edit');
+    await a.close();
     a.duringLogout(() => changeStorage(accountKey, 'Changed during sign-out'));
     await a.refresh();
     await a.sync('Synced');

@@ -1,6 +1,7 @@
 // Drawn on a 24-point grid. Colors on the primary views identify their purpose.
 (() => {
   const paths = {
+    lock: 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 4v3',
     bell: 'M5 10a7 7 0 1 1 14 0v3l2 4H3l2-4v-3ZM9.8 20a2.5 2.5 0 0 0 4.4 0M12 2v1',
     cloud: 'M6 19a5 5 0 0 1-1-9.9 7 7 0 0 1 13.7-1A5.6 5.6 0 0 1 18 19Z',
     plus: 'M5 12h14M12 5v14',
