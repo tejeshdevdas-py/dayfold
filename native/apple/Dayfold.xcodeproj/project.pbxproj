@@ -1,0 +1,392 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+
+	};
+	objectVersion = 56;
+	objects = {
+		D4F01D000000000000000001 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Dayfold.swift;
+			sourceTree = "<group>";
+		};
+		D4F01D000000000000000002 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Widgets.swift;
+			sourceTree = "<group>";
+		};
+		D4F01D000000000000000003 = {
+			isa = PBXFileReference;
+			lastKnownFileType = sourcecode.swift;
+			path = Snapshot.swift;
+			sourceTree = "<group>";
+		};
+		D4F01D000000000000000004 = {
+			isa = PBXFileReference;
+			explicitFileType = wrapper.application;
+			includeInIndex = 0;
+			path = Dayfold.app;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		D4F01D000000000000000005 = {
+			isa = PBXFileReference;
+			explicitFileType = "wrapper.app-extension";
+			includeInIndex = 0;
+			path = DayfoldWidgets.appex;
+			sourceTree = BUILT_PRODUCTS_DIR;
+		};
+		D4F01D000000000000000006 = {
+			isa = PBXGroup;
+			name = Products;
+			children = (
+				D4F01D000000000000000004,
+				D4F01D000000000000000005,
+			);
+			sourceTree = "<group>";
+		};
+		D4F01D000000000000000007 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = App.plist;
+			sourceTree = "<group>";
+		};
+		D4F01D000000000000000008 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.xml;
+			path = Widget.plist;
+			sourceTree = "<group>";
+		};
+		D4F01D000000000000000009 = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = iOS.entitlements;
+			sourceTree = "<group>";
+		};
+		D4F01D00000000000000000A = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = Mac.entitlements;
+			sourceTree = "<group>";
+		};
+		D4F01D00000000000000000B = {
+			isa = PBXFileReference;
+			lastKnownFileType = text.plist.entitlements;
+			path = MacWidget.entitlements;
+			sourceTree = "<group>";
+		};
+		D4F01D00000000000000000C = {
+			isa = PBXGroup;
+			children = (
+				D4F01D000000000000000001,
+				D4F01D000000000000000002,
+				D4F01D000000000000000003,
+				D4F01D000000000000000007,
+				D4F01D000000000000000008,
+				D4F01D000000000000000009,
+				D4F01D00000000000000000A,
+				D4F01D00000000000000000B,
+				D4F01D000000000000000006,
+			);
+			sourceTree = "<group>";
+		};
+		D4F01D00000000000000000E = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYFOLD_BASE_ID).Widgets";
+				INFOPLIST_FILE = Widget.plist;
+				CODE_SIGN_ENTITLEMENTS = iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = MacWidget.entitlements;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+			};
+			name = Debug;
+		};
+		D4F01D00000000000000000F = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYFOLD_BASE_ID).Widgets";
+				INFOPLIST_FILE = Widget.plist;
+				CODE_SIGN_ENTITLEMENTS = iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = MacWidget.entitlements;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks";
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				SKIP_INSTALL = YES;
+			};
+			name = Release;
+		};
+		D4F01D000000000000000010 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D4F01D00000000000000000E,
+				D4F01D00000000000000000F,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D4F01D000000000000000011 = {
+			isa = PBXBuildFile;
+			fileRef = D4F01D000000000000000002;
+		};
+		D4F01D000000000000000012 = {
+			isa = PBXBuildFile;
+			fileRef = D4F01D000000000000000003;
+		};
+		D4F01D000000000000000013 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D4F01D000000000000000011,
+				D4F01D000000000000000012,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4F01D000000000000000014 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4F01D000000000000000015 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4F01D000000000000000016 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D4F01D000000000000000010;
+			buildPhases = (
+				D4F01D000000000000000013,
+				D4F01D000000000000000014,
+				D4F01D000000000000000015,
+			);
+			buildRules = ();
+			dependencies = ();
+			name = DayfoldWidgets;
+			productName = DayfoldWidgets;
+			productReference = D4F01D000000000000000005;
+			productType = "com.apple.product-type.app-extension";
+		};
+		D4F01D000000000000000017 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = D4F01D00000000000000000D;
+			proxyType = 1;
+			remoteGlobalIDString = D4F01D000000000000000016;
+			remoteInfo = DayfoldWidgets;
+		};
+		D4F01D000000000000000018 = {
+			isa = PBXTargetDependency;
+			target = D4F01D000000000000000016;
+			targetProxy = D4F01D000000000000000017;
+		};
+		D4F01D000000000000000019 = {
+			isa = PBXBuildFile;
+			fileRef = D4F01D000000000000000005;
+			settings = {
+				ATTRIBUTES = (
+					RemoveHeadersOnCopy,
+				);
+			};
+		};
+		D4F01D00000000000000001A = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D4F01D000000000000000019,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			name = "Embed App Extensions";
+			dstSubfolderSpec = 13;
+			dstPath = "";
+		};
+		D4F01D00000000000000001B = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYFOLD_BASE_ID)";
+				INFOPLIST_FILE = App.plist;
+				CODE_SIGN_ENTITLEMENTS = iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Mac.entitlements;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+			};
+			name = Debug;
+		};
+		D4F01D00000000000000001C = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_BUNDLE_IDENTIFIER = "$(DAYFOLD_BASE_ID)";
+				INFOPLIST_FILE = App.plist;
+				CODE_SIGN_ENTITLEMENTS = iOS.entitlements;
+				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = Mac.entitlements;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				"LD_RUNPATH_SEARCH_PATHS[sdk=macosx*]" = "$(inherited) @executable_path/../Frameworks";
+				"ENABLE_HARDENED_RUNTIME[sdk=macosx*]" = YES;
+			};
+			name = Release;
+		};
+		D4F01D00000000000000001D = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D4F01D00000000000000001B,
+				D4F01D00000000000000001C,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D4F01D00000000000000001E = {
+			isa = PBXBuildFile;
+			fileRef = D4F01D000000000000000001;
+		};
+		D4F01D00000000000000001F = {
+			isa = PBXBuildFile;
+			fileRef = D4F01D000000000000000003;
+		};
+		D4F01D000000000000000020 = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D4F01D00000000000000001E,
+				D4F01D00000000000000001F,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4F01D000000000000000021 = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4F01D000000000000000022 = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = ();
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		D4F01D000000000000000023 = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = D4F01D00000000000000001D;
+			buildPhases = (
+				D4F01D000000000000000020,
+				D4F01D000000000000000021,
+				D4F01D000000000000000022,
+				D4F01D00000000000000001A,
+			);
+			buildRules = ();
+			dependencies = (
+				D4F01D000000000000000018,
+			);
+			name = Dayfold;
+			productName = Dayfold;
+			productReference = D4F01D000000000000000004;
+			productType = "com.apple.product-type.application";
+		};
+		D4F01D000000000000000024 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				MARKETING_VERSION = 4.0.0;
+				CURRENT_PROJECT_VERSION = 1;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SUPPORTS_MACCATALYST = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DAYFOLD_BASE_ID = io.github.tejeshdevdas.Dayfold;
+				DAYFOLD_GROUP = group.io.github.tejeshdevdas.Dayfold;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				ENABLE_TESTABILITY = YES;
+			};
+			name = Debug;
+		};
+		D4F01D000000000000000025 = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				SDKROOT = auto;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator macosx";
+				MARKETING_VERSION = 4.0.0;
+				CURRENT_PROJECT_VERSION = 1;
+				SWIFT_VERSION = 5.0;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				MACOSX_DEPLOYMENT_TARGET = 14.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SUPPORTS_MACCATALYST = NO;
+				CODE_SIGN_STYLE = Automatic;
+				DAYFOLD_BASE_ID = io.github.tejeshdevdas.Dayfold;
+				DAYFOLD_GROUP = group.io.github.tejeshdevdas.Dayfold;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+			};
+			name = Release;
+		};
+		D4F01D000000000000000026 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				D4F01D000000000000000024,
+				D4F01D000000000000000025,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		D4F01D00000000000000000D = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 1600;
+				LastUpgradeCheck = 1600;
+				TargetAttributes = {
+					D4F01D000000000000000023 = {
+						CreatedOnToolsVersion = 16.0;
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+						};
+					};
+					D4F01D000000000000000016 = {
+						CreatedOnToolsVersion = 16.0;
+						SystemCapabilities = {
+							com.apple.ApplicationGroups.iOS = {
+								enabled = 1;
+							};
+						};
+					};
+				};
+			};
+			buildConfigurationList = D4F01D000000000000000026;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = D4F01D00000000000000000C;
+			productRefGroup = D4F01D000000000000000006;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				D4F01D000000000000000023,
+				D4F01D000000000000000016,
+			);
+		};
+	};
+	rootObject = D4F01D00000000000000000D;
+}

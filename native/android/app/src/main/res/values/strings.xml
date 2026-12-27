@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dayfold</string>
+    <string name="widget_title">Dayfold shortcuts</string>
+    <string name="today">Today</string>
+    <string name="capture">Quick capture</string>
+    <string name="unavailable">Dayfold couldn’t load. Check your connection and try again. Saved tasks stay on this device.</string>
+    <string name="retry">Try again</string>
+    <string name="open_browser">Open in browser</string>
+    <string name="open_site">Continue to %1$s in your browser?</string>
+    <string name="browser_missing">No browser is available for this link.</string>
+    <string name="unsupported">Open Dayfold in your browser to use this feature.</string>
+</resources>

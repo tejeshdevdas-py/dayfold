@@ -1,0 +1,53 @@
+name: Android client
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'native/android/**'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'native/android/**'
+      - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: native/android
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Prepare the Android SDK and verified Gradle distribution
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --proto '=https' --proto-redir '=https' \
+            --output gradle.zip https://services.gradle.org/distributions/gradle-8.11.1-bin.zip
+          echo 'f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6  gradle.zip' | sha256sum --check
+          unzip -q gradle.zip
+          echo "$RUNNER_TEMP/gradle-8.11.1/bin" >> "$GITHUB_PATH"
+      - name: Test navigation policy, lint and build both APKs
+        run: gradle --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease
+      - name: Upload debug and unsigned release builds
+        uses: actions/upload-artifact@v7
+        with:
+          name: dayfold-android
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            native/android/app/build/outputs/apk/debug/app-debug.apk
+            native/android/app/build/outputs/apk/release/app-release-unsigned.apk

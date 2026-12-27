@@ -1,0 +1,41 @@
+name: Apple clients
+on:
+  push:
+    paths: ['native/apple/**', '.github/workflows/apple.yml', 'app.js']
+  pull_request:
+    paths: ['native/apple/**', '.github/workflows/apple.yml', 'app.js']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apple:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Validate widget data, routes and target metadata
+        working-directory: native/apple
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          plutil -lint App.plist Widget.plist *.entitlements
+          xcrun swiftc -parse-as-library Snapshot.swift Checks.swift -o "$RUNNER_TEMP/widget-checks"
+          "$RUNNER_TEMP/widget-checks"
+      - name: Build unsigned iOS Simulator and macOS apps with widgets
+        working-directory: native/apple
+        run: |
+          set -euo pipefail
+          bash build.sh "$RUNNER_TEMP/DayfoldBuild"
+          mkdir -p packages
+          ditto -c -k --keepParent "$RUNNER_TEMP/DayfoldBuild/Build/Products/Release-iphonesimulator/Dayfold.app" packages/Dayfold-iOS-Simulator.zip
+          ditto -c -k --keepParent "$RUNNER_TEMP/DayfoldBuild/Build/Products/Release/Dayfold.app" packages/Dayfold-macOS.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Dayfold-Apple-unsigned
+          path: native/apple/packages/*.zip
+          if-no-files-found: error
+          retention-days: 14

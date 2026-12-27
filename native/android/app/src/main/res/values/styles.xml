@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="brand">#2859DC</color>
+    <color name="edge">#15233A</color>
+    <color name="paper">#F5F8FF</color>
+    <color name="ink">#132340</color>
+    <color name="caption">#455978</color>
+    <style name="DayfoldTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/edge</item>
+        <item name="android:statusBarColor">@color/edge</item>
+        <item name="android:navigationBarColor">@color/edge</item>
+        <item name="android:colorAccent">#91B9FF</item>
+    </style>
+</resources>
