@@ -98,7 +98,7 @@
         <div class="actions">${btn('account', 'Account')}${btn('mb-refresh', 'Refresh access')}
         ${info.owner ? btn('mb-admin', 'Owner dashboard') : ''}</div></section>`;
     }
-    async function open() {
+    async function open(refreshFailed = false) {
       const token = begin('Plan & billing');
       if (!token.id) {
         token.node.innerHTML = `<h3>Free on this device</h3>
@@ -117,13 +117,19 @@
         }
         const info = await ctx.rpc('dayfold_membership', {});
         if (!current(token)) return;
+        token.customer = !!info.customer;
         if (!account.billing) {
           token.node.innerHTML = plan(info, {});
           return;
         }
         token.node.innerHTML = plan(info, { pending: true });
         const billing = await ctx.cloud.invoke('dayfold-billing', { action: 'status' }).catch(() => ({}));
-        if (current(token)) token.node.innerHTML = plan(info, billing || {});
+        if (current(token)) {
+          token.node.innerHTML = plan(info, billing || {});
+          if (refreshFailed === true) {
+            ctx.report(new Error('Could not confirm your latest Stripe status. Showing the last saved access.'));
+          }
+        }
       } catch {
         if (current(token))
           token.node.innerHTML = `<p>Membership details are unavailable. Check your connection or ask the project administrator to install the membership update.</p>
@@ -177,9 +183,17 @@
       if (!token || !current(token)) return;
       if (name === 'mb-admin') return admin();
       if (name === 'mb-refresh') {
+        if (token.working) return;
+        token.working = true;
         el.disabled = true;
+        let failed = false;
+        if (token.customer && ctx.cloud.current().billing) {
+          const result = await ctx.cloud.invoke('dayfold-billing', { action: 'refresh' }).catch(() => null);
+          if (!current(token)) return;
+          failed = !result?.refreshed;
+        }
         await ctx.cloud.run();
-        if (current(token)) return open();
+        if (current(token)) return open(failed);
         return;
       }
       if (!['mb-checkout', 'mb-portal'].includes(name) || token.working) return;

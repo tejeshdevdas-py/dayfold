@@ -18,6 +18,7 @@ function fixture() {
     DAYFOLD_STRIPE_KEY: 'sk_test_local',
     DAYFOLD_STRIPE_WEBHOOK_SECRET: 'whsec_example',
     DAYFOLD_STRIPE_PRICE: 'price_Monthly',
+    DAYFOLD_CHECKOUT_MODE: 'test',
   };
   const price = {
     id: env.DAYFOLD_STRIPE_PRICE,
@@ -49,10 +50,10 @@ function fixture() {
     user: { id, email_confirmed_at: '2026-01-01', is_anonymous: false },
   };
   async function send(url, opts) {
-    const { origin, pathname } = new URL(url);
+    const { origin, pathname, searchParams } = new URL(url);
     const stripe = origin === 'https://api.stripe.com';
     const data = !opts.body ? {} : stripe ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
-    f.calls.push({ origin, pathname, data, headers: opts.headers });
+    f.calls.push({ origin, pathname, data, headers: opts.headers, method: opts.method, searchParams });
     const reply = (v, status = 200) => Response.json(v, { status });
     if (origin === project) {
       if (pathname === '/auth/v1/user') {
@@ -129,6 +130,81 @@ test('billing requires a verified session and configured provider, and refuses f
   assert.deepEqual(await (await f.click('status')).json(), { enabled: false });
   assert.equal((await f.click('checkout')).status, 503);
   assert.ok(f.calls.every((c) => c.pathname === '/auth/v1/user'));
+});
+
+test('unconfigured status and refresh require no remote operations', async () => {
+  for (const name of ['DAYFOLD_STRIPE_KEY', 'DAYFOLD_STRIPE_PRICE', 'DAYFOLD_STRIPE_WEBHOOK_SECRET']) {
+    const f = fixture();
+    delete f.env[name];
+    for (const action of ['status', 'refresh']) {
+      const response = await f.click(action);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { enabled: false });
+    }
+    assert.deepEqual(f.calls, []);
+  }
+});
+
+test('checkout is disabled by default and requires the exact Stripe key mode', async () => {
+  for (const [mode, key] of [
+    ['test', 'sk_test_local'],
+    ['live', 'rk_live_example'],
+  ]) {
+    const f = fixture();
+    f.env.DAYFOLD_STRIPE_KEY = key;
+    f.price.livemode = mode === 'live';
+    f.account.customer = 'cus_Saved';
+    for (const flag of [undefined, '', 'true', 'LIVE', mode === 'live' ? 'test' : 'live']) {
+      f.env.DAYFOLD_CHECKOUT_MODE = flag;
+      assert.deepEqual(await (await f.click('status')).json(), { enabled: false, portal: true });
+      assert.equal((await f.click('checkout', { mode, enabled: true })).status, 503);
+    }
+    assert.ok(!f.calls.some((c) => c.origin === 'https://api.stripe.com'));
+    assert.equal((await f.click('portal')).status, 200);
+    assert.equal((await f.event({ live: f.price.livemode })).status, 200);
+    assert.equal(f.states.length, 1, 'disabling new checkout must not suppress webhooks');
+    f.env.DAYFOLD_CHECKOUT_MODE = mode;
+    assert.deepEqual(await (await f.click('status')).json(), { enabled: true, portal: true });
+    assert.equal((await f.click('checkout')).status, 200);
+  }
+});
+
+test('refresh verifies the session and leaves an unlinked account alone', async () => {
+  const f = fixture();
+  const injection = { customer: 'cus_Other', user_key: 'other', lookup_customer: 'cus_Other' };
+  assert.equal((await f.click('refresh', injection, { authorization: 'Bearer invalid' })).status, 401);
+  assert.deepEqual(await (await f.click('refresh', injection)).json(), {
+    enabled: true,
+    portal: false,
+    refreshed: false,
+  });
+  assert.deepEqual(
+    f.calls.map((c) => c.pathname),
+    ['/auth/v1/user', '/auth/v1/user', '/rest/v1/rpc/dayfold_billing_account'],
+  );
+  assert.deepEqual(f.calls.at(-1).data, { user_key: id });
+  assert.deepEqual(f.states, []);
+});
+
+test('refresh recovers a missed webhook using only the signed-in customer and read-only Stripe calls', async () => {
+  const f = fixture();
+  delete f.env.DAYFOLD_CHECKOUT_MODE;
+  f.account.customer = 'cus_Saved';
+  f.plans = [f.sub];
+  const result = await f.click('refresh', { customer: 'cus_Other', user_key: 'other', new_state: 'active' });
+  assert.deepEqual(await result.json(), { enabled: false, portal: true, refreshed: true });
+  assert.equal(f.states[0].new_state, 'trialing');
+  assert.equal(f.states[0].customer_key, 'cus_Saved');
+  f.contended = true;
+  assert.equal((await f.click('refresh')).status, 200);
+  assert.equal(f.states.at(-1).new_state, 'canceled');
+  const remote = f.calls.filter((c) => c.origin === 'https://api.stripe.com');
+  assert.equal(remote.length, 3);
+  for (const request of remote) {
+    assert.equal(request.method, 'GET');
+    assert.equal(request.pathname, '/v1/subscriptions');
+    assert.equal(request.searchParams.get('customer'), 'cus_Saved');
+  }
 });
 
 test('checkout binds a server-created customer and a single 14-day trial, then opens their portal', async () => {

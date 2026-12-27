@@ -28,6 +28,7 @@ test('membership, OAuth options, manual access, owner insights and protected Str
   page.on('pageerror', (err) => errors.push(err.message));
   const plan = { premium: false, status: 'none', owner: false };
   let enabled = false;
+  let refreshes = 0;
   await page.route(home + 'config.js', (route) =>
     route.fulfill({
       contentType: 'application/javascript',
@@ -77,6 +78,12 @@ test('membership, OAuth options, manual access, owner insights and protected Str
           delayed: 2,
           recent: { sent: 28, retried: 3, expired: 2, discarded: 1 },
         });
+      if (url.pathname.endsWith('dayfold-billing') && req.postDataJSON().action === 'refresh') {
+        refreshes++;
+        if (refreshes === 1) return reply({ refreshed: false });
+        Object.assign(plan, { owner: true, manual: false, premium: true, status: 'trialing' });
+        return reply({ refreshed: true });
+      }
       if (url.pathname.endsWith('dayfold-billing'))
         return reply(
           req.postDataJSON().action === 'status'
@@ -109,9 +116,17 @@ test('membership, OAuth options, manual access, owner insights and protected Str
   await click('mb-checkout');
   await page.locator('#modal .error').waitFor();
   assert.equal(page.url(), home);
-  Object.assign(plan, { owner: true, manual: true, premium: true });
+  assert.equal(refreshes, 0);
+  Object.assign(plan, { owner: true, manual: true, premium: true, customer: true });
   await click('mb-refresh');
   await page.getByText(/granted ongoing access/).waitFor();
+  assert.equal(refreshes, 0);
+  await click('mb-refresh');
+  await page.getByText(/Could not confirm your latest Stripe status/).waitFor();
+  await page.getByText(/granted ongoing access/).waitFor();
+  await click('mb-refresh');
+  await page.getByText('Free trial.', { exact: true }).waitFor();
+  assert.equal(refreshes, 2);
   await click('mb-admin');
   await page.getByText('Saved revisions').waitFor();
   assert.ok(!(await page.locator('#mb-content').innerText()).includes('member@example.test'));

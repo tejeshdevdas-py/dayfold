@@ -27,7 +27,7 @@
           ? 'Your cloud planner is encrypted. This tab stays unlocked until you close it or sign out.'
           : 'Enter your passphrase to resume sync. Your local copy remains available.',
           a.unlocked?b('archives','Cloud versions'):b('unlock','Unlock sync',true));
-      else if(a.legacy)security=card('End-to-end encryption','This project is using standard sync. Reload after the Dayfold 4 database upgrade to set up encryption.');
+      else if(a.legacy)security=card('End-to-end encryption','This project is using standard sync. After the database upgrade, refresh access to enable encryption.',button('membership','Membership','','secondary'));
       else security=card('End-to-end encryption',a.active&&a.premium
         ? 'Protect the contents of your personal cloud planner with a passphrase.'
         : 'Connect a Premium planner to encrypt your synced data.',a.active&&a.premium?b('encrypt','Set up encryption'):button('account','Account','','secondary'));
@@ -91,7 +91,7 @@
     }
     function diagnostics(){
       const a=cloud.current();
-      const report={Version:'4.0.0',Browser:navigator.onLine?'Online':'Offline','Offline cache':navigator.serviceWorker?.controller?'Active':'Unavailable',
+      const report={Version:'4.0.1',Browser:navigator.onLine?'Online':'Offline','Offline cache':navigator.serviceWorker?.controller?'Active':'Unavailable',
         Sync:a.status.state,'Live updates':a.live?'Connected':'Inactive','Web Push':a.pushEnabled?'Enabled':'Off',
         'Backup health':DayHistory.failed()?'Check storage':'No errors recorded',...counts};
       openDialog('settings v4','Diagnostics','<p>Activity in this tab. Nothing is sent to a monitoring service.</p>'+

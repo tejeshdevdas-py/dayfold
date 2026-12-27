@@ -142,6 +142,12 @@
         });
         if (result.status === 403 && ['dayfold_read', 'dayfold_write', 'dayfold_seal', 'dayfold_subscribe'].includes(name))
           throw premiumRequired(owner);
+        if (result.status === 404 && name === 'dayfold_membership') {
+          const error = await result.json().catch(() => null);
+          if (error?.code === 'PGRST202') {
+            throw Object.assign(errorWithStatus(404, 'Membership update unavailable.'), { missingRpc: true });
+          }
+        }
         if (!result.ok)
           throw errorWithStatus(
             result.status,
@@ -158,18 +164,21 @@
     // Verify new sessions before fetching a snapshot. All subsequent requests
     // also enforce access in PostgreSQL, including changes made by older clients.
     async function readCloud(owner, signal) {
-      if (!owner.premium) {
+      if (!owner.premium || (owner.legacy && Date.now() >= owner.retryUpgradeAt)) {
         let access;
         // A rolling deployment must not interrupt existing Premium accounts.
         // Only a valid, authenticated membership response enables v4 services.
-        if (managed && DayfoldConfig.detectUpgrade && !owner.legacy) {
+        if ((!managed || DayfoldConfig.detectUpgrade) &&
+            (!owner.legacy || Date.now() >= owner.retryUpgradeAt)) {
           try {
             const membership = await rpc(owner, 'dayfold_membership', {}, signal);
             if (typeof membership?.premium !== 'boolean') throw sessionError();
+            owner.legacy = false;
             access = membership.premium;
           } catch (error) {
-            if (!valid(owner) || signal.aborted) throw error;
+            if (!valid(owner) || signal.aborted || !error.missingRpc) throw error;
             owner.legacy = true;
+            owner.retryUpgradeAt = Date.now() + 5 * 60 * 1000;
           }
         }
         if (access === undefined) access = await rpc(owner, 'dayfold_premium', {}, signal);
@@ -680,7 +689,10 @@
       subscribe,
       unsubscribe: () => unsubscribe(),
       choose,
-      run: () => engine?.run(),
+      run: () => {
+        if (account?.legacy) account.retryUpgradeAt = 0;
+        return engine?.run();
+      },
       exportCloud,
       afterEdit,
       onClose,

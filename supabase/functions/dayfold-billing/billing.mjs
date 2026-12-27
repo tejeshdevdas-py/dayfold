@@ -131,10 +131,12 @@ async function subscriptions(api, customer, config) {
   };
 }
 
-async function reconcile(api, customer, config) {
+async function reconcile(api, customer, config, initial) {
   for (let i = 0; i < 3; i++) {
-    const account = await api.rpc("account", { lookup_customer: customer });
-    if (!account) return; // Other Stripe products use this account too.
+    const account = i === 0 && initial
+      ? initial
+      : await api.rpc("account", { lookup_customer: customer });
+    if (!account) return false; // Other Stripe products use this account too.
     const { snapshot } = await subscriptions(api, customer, config);
     if (
       await api.rpc("state", {
@@ -142,7 +144,7 @@ async function reconcile(api, customer, config) {
         expected_revision: account.revision,
         ...snapshot,
       })
-    ) return;
+    ) return true;
   }
   throw new Error();
 }
@@ -210,12 +212,15 @@ export async function run(req, env, send = fetch) {
       if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
     }
     if (req.method !== "POST") return fail(405);
-    const enabled = /^(sk|rk)_(live|test)_[a-zA-Z0-9]+$/.test(key) &&
+    const mode = /^(?:sk|rk)_(live|test)_[a-zA-Z0-9]+$/.exec(key)?.[1];
+    const configured = !!mode &&
       /^whsec_[A-Za-z0-9]+$/.test(secret) && /^price_[A-Za-z0-9]+$/.test(price);
-    const config = { site, key, price, live: key?.includes("_live_") };
-    const api = services(env, send, config);
+    // Selling subscriptions requires a separate server-side opt-in. Existing
+    // customers still need cancellation, invoicing and entitlement updates.
+    const enabled = configured && env("DAYFOLD_CHECKOUT_MODE") === mode;
+    const config = { site, key, price, live: mode === "live" };
     if (signature) {
-      if (!enabled) return fail(503);
+      if (!configured) return fail(503);
       let event;
       try {
         event = signedEvent(await body(req, 1048576), signature, secret);
@@ -225,20 +230,33 @@ export async function run(req, env, send = fetch) {
       if (!event || event.livemode !== config.live || event.account) return fail(400);
       const customer = event.data?.object?.customer;
       if (relevant.has(event.type) && customerPattern.test(customer)) {
-        await reconcile(api, customer, config);
+        await reconcile(services(env, send, config), customer, config);
       }
       return reply({ received: true });
     }
-    const user = await api.auth(req.headers.get("authorization")).catch(() => null);
-    if (!user) return fail(401);
     let action;
     try {
       action = JSON.parse((await body(req, 1024)).toString("utf8")).action;
     } catch {
       return fail(400);
     }
-    if (!["status", "portal", "checkout"].includes(action)) return fail(400);
-    if (!enabled) return action === "status" ? reply({ enabled: false }) : fail(503);
+    if (!["status", "refresh", "portal", "checkout"].includes(action)) return fail(400);
+    if (!configured) {
+      // No account information is returned and no remote lookup is needed.
+      if (action === "status" || action === "refresh") return reply({ enabled: false });
+      return fail(503);
+    }
+    if (action === "checkout" && !enabled) return fail(503);
+    const api = services(env, send, config);
+    const user = await api.auth(req.headers.get("authorization")).catch(() => null);
+    if (!user) return fail(401);
+    if (action === "refresh") {
+      const account = await api.rpc("account", { user_key: user });
+      const linked = customerPattern.test(account.customer);
+      const refreshed = linked && await reconcile(api, account.customer, config, account);
+      return reply({ enabled, portal: linked, refreshed });
+    }
+    if (action === "status" && !enabled) return reply({ enabled: false, portal: true });
     let url;
     if (action === "portal") {
       const { customer } = await api.rpc("account", { user_key: user });

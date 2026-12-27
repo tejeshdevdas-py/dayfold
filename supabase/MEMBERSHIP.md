@@ -29,8 +29,9 @@ Use an isolated Stripe sandbox and Supabase project first. Give each environment
 | `DAYFOLD_STRIPE_KEY` | Stripe secret or restricted key with access to prices, customers, subscription and invoice reads, Checkout sessions and portal sessions |
 | `DAYFOLD_STRIPE_PRICE` | The recurring `price_…` ID |
 | `DAYFOLD_STRIPE_WEBHOOK_SECRET` | This endpoint's `whsec_…` signing secret |
+| `DAYFOLD_CHECKOUT_MODE` | Leave unset to disable new checkout. Set exactly `test` for sandbox keys or `live` for production keys when ready. |
 
-5. From the repository root, deploy the handler. For a deployment with `billing: false` in the public configuration, switch it to `true` only after verifying the Stripe sandbox, webhook and portal end to end. Bump the service worker cache version when publishing this change.
+5. From the repository root, deploy the handler. If deploying through the Dashboard editor, include both `index.ts` and `billing.mjs`, and turn off gateway JWT verification for this function. The handler authenticates the two request types separately.
 
 ```sh
 supabase functions deploy dayfold-billing --remote=YOUR_PROJECT_REF --no-verify-jwt --use-api
@@ -38,7 +39,12 @@ supabase functions deploy dayfold-billing --remote=YOUR_PROJECT_REF --no-verify-
 
 The shared endpoint verifies browser tokens against Supabase Auth and verifies Stripe's timestamped signature over the raw body. It rejects anonymous and unconfirmed accounts. A verified webhook causes a fresh [subscription lookup](https://docs.stripe.com/api/subscriptions/list) against the customer's stored binding. An earlier webhook cannot overwrite a concurrent change without fetching current data again. The handler grants paid access only for a matching subscription with a paid latest invoice, or a current trial. Access ends at expiry, immediate cancellation, pause or payment delinquency. A separate manual grant remains valid.
 
-6. In the sandbox, test checkout, returning before checkout completes, [invoice payment](https://docs.stripe.com/billing/subscriptions/webhooks), renewal, payment failure, cancellation and repeated webhook deliveries. Confirm **Settings → Membership → Refresh access** reflects the server state and the portal lists invoices. Starting sync still requires an explicit planner choice. Stripe handles card data outside Dayfold. Cancel subscriptions before removing Auth users so customers retain a way to manage payments.
+6. In the sandbox, set `DAYFOLD_CHECKOUT_MODE=test` with a test key and enable the client setting `billing: true`. Test checkout, returning before checkout completes, [invoice payment](https://docs.stripe.com/billing/subscriptions/webhooks), renewal, payment failure, cancellation and repeated webhook deliveries. Verify that **Settings → Membership → Refresh access** recovers a missing webhook and the portal lists invoices.
+7. Leave production checkout disabled until the sandbox flow passes. To open subscriptions, set `DAYFOLD_CHECKOUT_MODE=live` with a live Stripe key, the matching production price and webhook secret. Enable `billing: true` in the public configuration and bump the service worker cache version when publishing the change. Starting sync still requires an explicit planner choice. Stripe handles card data outside Dayfold. Cancel subscriptions before removing Auth users so customers retain a way to manage payments.
+
+**Pause new subscriptions** by unsetting `DAYFOLD_CHECKOUT_MODE`. A missing, invalid or mismatched mode blocks new checkout requests at the server. Keep the Stripe credentials and public billing UI enabled for existing customers so they can open the portal, cancel or download invoices. Webhooks and refresh continue working. The public `billing` flag only controls visibility. If an open Checkout link also needs to be closed, [expire the existing session in Stripe](https://docs.stripe.com/api/checkout/sessions/expire).
+
+**Recover a missed webhook** with **Refresh access**. The signed-in `refresh` action reads the immutable Stripe customer binding for that session, fetches current subscription details and updates the database with the same revision checks used by webhooks. It never creates a Stripe customer, checkout session or payment. An unlinked account makes no Stripe request. When Stripe settings are incomplete, both `status` and `refresh` return `{ "enabled": false }` without calling remote services or returning account details.
 
 ## Optional provider login
 

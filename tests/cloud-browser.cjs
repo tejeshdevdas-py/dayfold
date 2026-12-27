@@ -80,9 +80,9 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
   const failures = [],
     calls = [],
     uploads = [];
-  let otp, redirect, exchange, grant;
+  let otp, redirect, exchange, grant, upgraded = false;
   page.on('pageerror', (err) => failures.push(err.message));
-  await mockCloud(ctx, app, () => ({ ...hosted, detectUpgrade: true }), (req, reply) => {
+  await mockCloud(ctx, app, () => ({ ...hosted, detectUpgrade: true, billing: false }), (req, reply) => {
     const { origin, pathname, searchParams } = new URL(req.url());
     calls.push(pathname);
     if (origin !== hosted.url || req.headers().apikey !== hosted.publishableKey) {
@@ -103,9 +103,11 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
       failures.push('Missing authenticated session');
       return reply({}, 401);
     }
-    if (pathname === '/rest/v1/rpc/dayfold_membership') return reply({}, 404);
+    if (pathname === '/rest/v1/rpc/dayfold_membership')
+      return upgraded ? reply({ premium: true, manual: true }) : reply({ code: 'PGRST202' }, 404);
     if (pathname === '/rest/v1/rpc/dayfold_premium') return reply(true);
-    if (pathname === '/rest/v1/rpc/dayfold_read') return reply({ revision: 0, planner: null });
+    if (pathname === '/rest/v1/rpc/dayfold_read')
+      return reply(uploads.length ? { revision: 1, planner: uploads[0].new_planner } : { revision: 0, planner: null });
     if (pathname === '/rest/v1/rpc/dayfold_write') {
       uploads.push(req.postDataJSON());
       return reply({ ok: true, revision: 1 });
@@ -159,8 +161,47 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
   await page.locator('[data-action=v4-privacy]').click();
   await page.getByText(/This project is using standard sync/).waitFor();
   assert.equal(await page.locator('[data-action=v4-encrypt]').count(), 0);
+  upgraded = true;
+  await page.locator('#modal [data-action=membership]').click();
+  await page.locator('#modal [data-action=mb-refresh]').click();
+  await page.getByText(/granted ongoing access/).waitFor();
+  assert.equal(uploads.length, 1, 'Upgrading an existing account must not re-upload the planner');
   assert.equal(await guest(), before);
   assert.deepEqual(failures, []);
+});
+
+test('a temporary membership failure retries without downgrading the account in ' + engine, async (t) => {
+  const { app, browser } = await launch(t);
+  const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(7500);
+  const requests = [];
+  let restored = false;
+  await mockCloud(ctx, app, () => ({ ...hosted, detectUpgrade: true }), (req, reply) => {
+    const path = new URL(req.url()).pathname;
+    if (path === '/auth/v1/verify') return reply(session);
+    if (path === '/auth/v1/user') return reply(user);
+    requests.push(path);
+    if (path === '/rest/v1/rpc/dayfold_membership') {
+      return restored ? reply({ premium: true }) : reply({}, 503);
+    }
+    if (path === '/rest/v1/rpc/dayfold_read') return reply({ revision: 0, planner: null });
+    return reply({}, 403);
+  });
+  await page.goto(app);
+  await page.locator('#account-indicator button').click();
+  await page.locator('#modal [data-action=connect]').click();
+  await page.locator('[name=email]').fill(user.email);
+  await page.locator('[data-action=enter-code]').click();
+  await page.locator('[name=otp]').fill('12345678');
+  await page.locator('[data-account-form=verify] button[type=submit]').click();
+  const status = (label) => page.locator('#account-indicator').getByText(label, { exact: true }).waitFor();
+  await status('Offline');
+  assert.ok(requests.length && requests.every(p => p === '/rest/v1/rpc/dayfold_membership'));
+  restored = true;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await status('Review sync');
+  assert.deepEqual(requests.slice(-2), ['/rest/v1/rpc/dayfold_membership', '/rest/v1/rpc/dayfold_read']);
 });
 
 test(
@@ -231,6 +272,8 @@ test(
           return reply({}, 403);
         }
         try {
+          if (path === '/rest/v1/rpc/dayfold_membership')
+            return reply((await db.query('select public.dayfold_membership() as info')).rows[0].info);
           if (path === '/rest/v1/rpc/dayfold_premium')
             return reply((await db.query('select public.dayfold_premium() as active')).rows[0].active);
           if (path === '/rest/v1/rpc/dayfold_export')
@@ -320,7 +363,7 @@ test(
     await a.signIn('Premium locked');
     assert.deepEqual(
       requests.filter((path) => path.startsWith('/rest/v1/rpc/')),
-      ['/rest/v1/rpc/dayfold_premium'],
+      ['/rest/v1/rpc/dayfold_membership'],
       'An unentitled sign-in must not read or upload planner data',
     );
     await premium(true);
