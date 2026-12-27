@@ -2,7 +2,7 @@
 
 A daily planner that runs in your browser and works offline. Collect loose tasks in Inbox, choose what to do today, and keep the evening separate. Dayfold is an independent, open-source take on the Things 3 workflow, with original code and artwork.
 
-**[Open Dayfold](https://tejeshdevdas-py.github.io/dayfold/)** · [Phone layout](docs/mobile.png) · [Performance measurements](docs/performance.md)
+**[Open Dayfold](https://tejeshdevdas-py.github.io/dayfold/)** · [Phone layout](docs/mobile.png) · [Daily planning](docs/plan.png) · [Performance measurements](docs/performance.md)
 
 ![Dayfold's Today view with project progress, daytime tasks and evening tasks](docs/today.png)
 
@@ -18,6 +18,22 @@ Choose **View** to sort or filter a list. In manual order, drag within a section
 
 Daily, weekday, weekly and monthly repeats create the next occurrence when you complete a task. Missed intervals are skipped. A monthly task scheduled for the 31st uses the last available day of a short month and returns to the 31st when possible. Reopening an older completion keeps its successor intact. Use Undo immediately if the completion was accidental.
 
+## Plan a week
+
+- **Capture.** Press **Q** or choose the lightning bolt. Try `Call Nina tomorrow at 5pm ~45m #Office !high`. Check the preview and choose **Review** for more options. In the full editor, a typed title stays literal until you apply a suggestion.
+- **Prioritize.** Open **Plan my day** to rank tasks, check for duplicates and see the next seven days against a daily limit. Tasks without estimates count as 30 minutes. Review the proposed dates for overdue and unscheduled work, deselect anything you want to leave alone, then apply the selection. Deadlines stay fixed.
+- **Block time.** In **Calendar**, switch between day, week and month. Drag a task into a time slot or set its date, time and estimate in the editor. **Calendar → … → Export schedule (.ics)** makes a one-time copy of active, dated tasks, excluding untouched examples. Re-export to include changes.
+- **Organize.** Use **Board** to move work through stages or **Priority matrix** to sort by importance and urgency. Add prerequisites in the editor to prevent completing a task too early. Save a filter with **View → Save a smart list**, or choose **… → Select tasks** for bulk changes.
+- **Reuse a project.** Open **Templates** to start with a built-in project or save one of your own. Copies get fresh checklists and relative dates. Each active repeating series starts once. Attachments, reminder settings and tracked time stay with the original project.
+- **Focus.** Run a Pomodoro or stopwatch, link it to a task, and use the full-screen view to work through its checklist. Hide the countdown if you prefer. Pause or finish to log time. A running timer belongs to this browser.
+- **Review.** Track habits and streaks, break goals into milestones and open **Insights** for an activity heatmap, weekly or monthly reports and CSV downloads. **Plan my day** includes a weekly review and editable checklist suggestions.
+
+Choose **Settings → Customize** for light, dark or system appearance, accent colors and sidebar shortcuts. On touchscreens, swipe right on a task title to toggle completion or left for its menu. Keyboard and button controls remain available. Animations respect your device’s reduced-motion preference.
+
+Planning and checklist suggestions work offline using local rules. Optional AI suggestions use a compatible browser’s already installed language model. Only a click on the AI button submits the task title for a breakdown or aggregate counts for a weekly review to that on-device model. Dayfold does not download a model or call a hosted AI service. Review suggested steps before saving them.
+
+Task notes support a Markdown preview. You can attach up to 12 files per task, 512 KiB each, with 1.5 MiB total per planner. Available browser storage may impose a lower limit. Backups and optional sync include the file contents.
+
 ## Reminders
 
 Give a task a date and time, then choose when to be reminded. Dayfold saves the time zone shown in the editor. While the planner is open, a reminder can appear inside the app. Choose **Settings → Allow notifications** for browser alerts on supported devices. Sleeping devices and suspended tabs can delay alerts.
@@ -29,6 +45,8 @@ For alerts when Dayfold is closed, choose **Settings → Export calendar** and i
 | Feature | Free | Premium |
 | --- | --- | --- |
 | Local planning, recurring tasks and offline use | Yes | Yes |
+| Calendar, boards, smart lists, templates and planning suggestions | Yes | Yes |
+| Focus, habits, goals, insights and reports | Yes | Yes |
 | In-app reminders and calendar export | Yes | Yes |
 | Backups and access to your saved data | Yes | Yes |
 | Cloud sync across devices | Locked | Yes |
@@ -40,13 +58,13 @@ The public app starts in free mode. It includes no shared account service or pay
 2. Sign in by email or use Google if enabled by the project owner. Signing in alone creates no Premium grant.
 3. After the administrator enables Premium, choose **Check access**. Review the planner you want to sync.
 
-Signing in lets you review the next step. **Start sync** copies your tasks and projects to an empty account and leaves untouched examples behind. **Open cloud planner** opens an existing account in its own workspace. Your original local planner stays separate and reappears when you sign out.
+Signing in lets you review the next step. **Start sync** copies your planner to an empty account, including attachments, templates, habits, goals, time logs and planner settings. Untouched examples stay behind. **Open cloud planner** opens an existing account in its own workspace. Your original local planner stays separate and reappears when you sign out.
 
 You can work offline after connecting. Dayfold checks for changes when you reconnect, return to the app or choose **Sync now**, and once a minute while running. Independent changes merge automatically. If both devices change the same item, review the conflicts and save a copy of pending edits before choosing which version to keep. Wait for **Synced** before signing out or clearing browser data.
 
 If Premium expires, cloud sync and background alerts pause. Your device copy stays editable. **Premium locked → Export cloud backup** retrieves the last synced planner for your account. **Settings → Export backup** saves the current device copy, including unsynced edits. After renewal, choose **Check access** to resume sync.
 
-**Upgrading a self-hosted project from 2.0** requires the new database migration before using the 2.1 client. Review the [upgrade and grant instructions](supabase/README.md#manage-premium-access) first. Existing accounts require a grant to resume cloud features. The source remains MIT licensed.
+**Upgrading to 3.0.** Export a backup first. Close older tabs and reopen Dayfold on every connected device before editing. Older clients can discard new task fields when saving. The 2.1 database needs no additional migration. Projects still on 2.0 need the [Premium migration and grants](supabase/README.md#manage-premium-access) before resuming cloud features. The source remains MIT licensed.
 
 ## Your data
 
@@ -75,6 +93,8 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). The server binds to loopback and 
 | Action | Key |
 | --- | --- |
 | New task | N |
+| Quick capture | Q |
+| Command palette | Ctrl / ⌘ Shift K |
 | Search | Ctrl / ⌘ K or / |
 | Today, Inbox, Upcoming | 1, 2, 3 |
 | Toggle sidebar | [ |
@@ -93,11 +113,12 @@ npm run test:database
 npm run test:browser
 npm run test:cloud
 npm run test:alerts
+npm run test:studio
 npm run test:accessibility
 npm run test:endurance
 ```
 
-Set `BROWSER` to `firefox` or `webkit` for another browser or sync suite. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to use that installed browser for Chromium tests. The database and two-device tests run the migrations in PGlite. They simulate the hosted API and email provider. The alert tests simulate notification delivery. See [Contributing](CONTRIBUTING.md) for the application layout and [cloud setup](supabase/README.md) for worker tests and deployment.
+Set `BROWSER` to `firefox` or `webkit` for the browser, workspace or sync suites. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to use that installed browser for Chromium tests. The database and two-device tests run the migrations in PGlite. They simulate the hosted API and email provider. Alert tests simulate notification delivery. The planning tests cover offline rules and use a simulated model for the optional AI path. See [Contributing](CONTRIBUTING.md) for the application layout and [cloud setup](supabase/README.md) for worker tests and deployment.
 
 ## License
 

@@ -24,9 +24,12 @@ jobs:
       - run: npm run test:browser
       - run: npm run test:cloud
       - run: npm run test:alerts
+      - run: npm run test:studio
       - run: npm run test:endurance
       - run: BROWSER=firefox npm run test:browser
       - run: BROWSER=webkit npm run test:browser
+      - run: BROWSER=firefox npm run test:studio
+      - run: BROWSER=webkit npm run test:studio
       - run: BROWSER=firefox npm run test:cloud
       - run: BROWSER=webkit npm run test:cloud
   reminders:

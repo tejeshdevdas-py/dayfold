@@ -14,16 +14,21 @@ globalThis.examplePlanner = function examplePlanner(date) {
   }
   const tasks = [
     entry('Review homepage wireframes', 'studio', {
+      stage: 'doing',
+      estimate: 45,
       notes: 'Compare both layouts on mobile. Check the navigation, hero and sign-up form.',
       tags: ['Focus'],
       checklist: items(['Check mobile layout', 'Walk through sign-up flow', 'Send feedback to Mira'], 1),
     }),
     entry('Book train tickets to Kyoto', 'travel', {
+      stage: 'waiting',
+      estimate: 15,
       tags: ['Errands'],
       deadline: date,
       notes: 'Compare departure times from Tokyo Station for the morning train.',
     }),
     entry('Team design sync', 'studio', {
+      estimate: 30,
       time: '14:00',
       notes: 'Share the latest type and color studies. Agree on the next review date.',
     }),
@@ -36,6 +41,8 @@ globalThis.examplePlanner = function examplePlanner(date) {
     entry('Look up pottery classes', '', { when: 'inbox' }),
     entry('Return library books', '', { when: 'inbox', tags: ['Errands'] }),
     entry('Prepare a moodboard', 'studio', {
+      time: '10:00',
+      estimate: 60,
       when: addDays(date, 1),
       tags: ['Focus'],
       checklist: items(['Color palette', 'Typography', 'Photography']),

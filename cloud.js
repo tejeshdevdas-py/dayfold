@@ -45,7 +45,7 @@
     return JSON.stringify(state);
   }
   function personal(guest) {
-    const tasks = guest.tasks.filter((t) => !t.sample);
+    const tasks = DayModel.unlinkMissing(guest.tasks.filter((t) => !t.sample));
     return {
       ...guest,
       tasks,
@@ -411,10 +411,19 @@
       pushEnabled = false;
       update();
     }
+    function focusRunning() {
+      try {
+        return !!(account && JSON.parse(localStorage.getItem(account.key + '.focus.v1'))?.started);
+      } catch {
+        return false;
+      }
+    }
     async function signOut() {
       const owner = account;
       if (!owner) return;
       const expected = status.state === 'synced' ? owner.synced : localStorage.getItem(owner.key);
+      const timerKey = owner.key + '.focus.v1';
+      const expectedTimer = localStorage.getItem(timerKey);
       signingOut = true;
       try {
         if (pushEnabled || localStorage.getItem(owner.key + '.push') === 'yes') await unsubscribe(owner);
@@ -430,7 +439,12 @@
           // A second tab may have saved after confirmation, while logout was
           // in flight. Preserve its edits and journal for the next sign-in.
           const kept = await lock(() => {
-            if (localStorage.getItem(owner.key) !== expected) return true;
+            if (
+              localStorage.getItem(owner.key) !== expected ||
+              localStorage.getItem(timerKey) !== expectedTimer
+            )
+              return true;
+            localStorage.removeItem(timerKey);
             localStorage.removeItem(owner.key + '.linked');
             localStorage.removeItem(owner.key);
             return false;
@@ -452,6 +466,7 @@
       configure,
       signIn,
       signOut,
+      focusRunning,
       subscribe,
       unsubscribe: () => unsubscribe(),
       choose,

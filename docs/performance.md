@@ -27,6 +27,14 @@ The earlier build had already paid the cost of constructing every row on view en
 
 The [second 100-configuration run](tuning-v2.jsonl) used the same 1,200-task workload with the reminder and account controls installed. The existing settings scored 28.7 ms in the final nine trials. The five shortlisted alternatives scored 34.3 to 46.5 ms on retest, so the existing settings stayed in place. The final median was 4.9 ms to switch to Anytime and 8.6 ms to open search. These are local interaction times. They do not measure cloud latency. The two versions were measured separately and machine load varied during the experiment.
 
+## Version 3.0 check
+
+The [third 100-configuration run](tuning-v3.jsonl) used the same 1,200 tasks with the new planner tools enabled. Each candidate ran three times. The five finalists and the previous settings were measured over nine further trials each. Three finalists tied at 30.4 ms, compared with 32.5 ms for the previous settings.
+
+Iteration 71 renders 16 rows initially, appends 16 at a time and shows 24 search results per batch. Of the tied finalists it had the quickest median navigation (3.9 ms) and smallest median worst append (2.0 ms). Opening search took 10.0 ms. Reaching task 124 cost 12.9 ms in additional rendering, compared with 11.1 ms for the previous settings. This choice favors opening a list and limiting pauses during scrolling.
+
+A separate check under different load measured 5.4 ms for navigation, 13.5 ms for search and 19.2 ms to append through task 124. Small differences between runs are sensitive to browser and machine load. The tests measure local interactions, excluding network, paint and cloud sync.
+
 ## Repeat the experiment
 
 Install the development dependencies and browser as described in the README. Run `npm run tune` to exercise all 100 configurations locally. It uses a temporary loopback server and a fresh browser context. Candidate code exists only in the test browser. Set `VERIFY_ONLY=1` to measure the current build alone. An optional directory argument containing an earlier compatible `app.js` and `model.js` enables a paired comparison.

@@ -91,7 +91,61 @@
     return lines.map(fold).join(crlf) + crlf;
   }
 
-  const api = Object.freeze({ ics, count: (state, now = Date.now()) => upcoming(state, now).length });
+  // Export active calendar entries separately from the alert-only snapshot.
+  // Keep the same UID for a task in both exports. Exclude notes and files.
+  function schedule(state, now = Date.now()) {
+    const zone = reminders.zone();
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Dayfold//Schedule//EN',
+      'CALSCALE:GREGORIAN',
+      'X-WR-CALNAME:Dayfold',
+    ];
+    const stamp = utc(now);
+    for (const t of state.tasks) {
+      if (
+        t.sample ||
+        t.deleted ||
+        t.completed ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(t.when) ||
+        !reminders.validId(t.id)
+      )
+        continue;
+      const summary = text(t.title);
+      lines.push(
+        'BEGIN:VEVENT',
+        'UID:' + t.id + '@dayfold.local',
+        'DTSTAMP:' + stamp,
+        'SUMMARY:' + summary,
+        'CLASS:PRIVATE',
+      );
+      if (t.time) {
+        const start = reminders.epoch(t.when, t.time, t.timeZone || zone);
+        const end = start + (t.estimate || 30) * 60000;
+        if (start < Date.parse('0001-01-01') || end >= Date.parse('+010000-01-01'))
+          throw new RangeError('This date is outside the calendar export range.');
+        lines.push('DTSTART:' + utc(start), 'DTEND:' + utc(end));
+        if (t.reminder != null)
+          lines.push(
+            'BEGIN:VALARM',
+            'ACTION:DISPLAY',
+            'TRIGGER:' + trigger(t.reminder),
+            'DESCRIPTION:' + summary,
+            'END:VALARM',
+          );
+      } else lines.push('DTSTART;VALUE=DATE:' + t.when.replaceAll('-', ''), 'TRANSP:TRANSPARENT');
+      lines.push('END:VEVENT');
+    }
+    if (lines.length === 5) return '';
+    lines.push('END:VCALENDAR');
+    return lines.map(fold).join(crlf) + crlf;
+  }
+  const api = Object.freeze({
+    ics,
+    schedule,
+    count: (state, now = Date.now()) => upcoming(state, now).length,
+  });
   globalThis.DayCalendar = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

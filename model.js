@@ -8,6 +8,11 @@
   const repeats = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
   const reminderMinutes = Object.freeze([0, 5, 10, 15, 30, 60, 120, 1440]);
   const knownZones = new Set();
+  const fileLimit = 512 * 1024,
+    plannerFileLimit = 3 * fileLimit;
+  const stages = ['todo', 'doing', 'waiting'],
+    priorities = ['auto', 'low', 'normal', 'high'];
+  const quadrants = ['', 'do', 'plan', 'delegate', 'defer'];
   const buckets = ['inbox', 'anytime', 'someday'];
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -92,6 +97,21 @@
     }
   }
 
+  function attachment(file) {
+    check(
+      record(file) && Number.isSafeInteger(file.size) && file.size >= 0 && file.size <= fileLimit,
+      'attachment size',
+    );
+    const data = file.data;
+    check(
+      typeof data === 'string' &&
+        data.length === 4 * Math.ceil(file.size / 3) &&
+        /^[a-zA-Z0-9+/]*={0,2}$/.test(data) &&
+        (data.length * 3) / 4 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0) === file.size,
+      'attachment data',
+    );
+    return { name: text(file.name, 255, 'attachment name', true), size: file.size, data };
+  }
   // A new draft may have a blank title. Saved tasks must have an ID and title.
   function task(fields = {}) {
     check(record(fields), 'task');
@@ -114,6 +134,13 @@
       sample = false,
       nextId = '',
       monthDay = 0,
+      priority = 'auto',
+      stage = 'todo',
+      quadrant = '',
+      estimate = 0,
+      spent = 0,
+      depends = [],
+      files = [],
     } = fields;
     const scheduled = !buckets.includes(when);
     check(!scheduled || isDate(when), 'schedule');
@@ -128,6 +155,14 @@
     check(Number.isInteger(monthDay) && monthDay >= 0 && monthDay <= 31, 'monthly repeat day');
     check(Array.isArray(tags) && tags.length <= 100, 'tags');
     check(Array.isArray(checklist) && checklist.length <= 1000, 'checklist');
+    check(
+      priorities.includes(priority) && stages.includes(stage) && quadrants.includes(quadrant),
+      'task status',
+    );
+    check(Number.isSafeInteger(estimate) && estimate >= 0 && estimate <= 1440, 'estimated minutes');
+    check(Number.isSafeInteger(spent) && spent >= 0, 'tracked time');
+    check(Array.isArray(depends) && depends.length <= 100 && !depends.includes(taskId), 'prerequisite');
+    check(Array.isArray(files) && files.length <= 12, 'attachments');
 
     return {
       id: id(taskId),
@@ -154,9 +189,55 @@
       sample: flag(sample, 'sample status'),
       nextId: nextId === '' ? '' : id(nextId),
       monthDay: repeat === 'monthly' && scheduled ? monthDay : 0,
+      priority,
+      stage,
+      quadrant,
+      estimate,
+      spent,
+      depends: depends.length ? [...new Set(depends.map(id))] : [],
+      files: files.map(attachment),
     };
   }
 
+  // Topological traversal also handles long chains from imported planners.
+  function checkLinks(tasks) {
+    if (!tasks.some((t) => t.depends.length)) return;
+    const dependents = new Map(),
+      remaining = new Map(),
+      ready = [];
+    for (const t of tasks) {
+      remaining.set(t.id, t.depends.length);
+      if (!t.depends.length) ready.push(t.id);
+      for (const source of t.depends) {
+        if (!dependents.has(source)) dependents.set(source, []);
+        dependents.get(source).push(t.id);
+      }
+    }
+    for (const key of dependents.keys()) check(remaining.has(key), 'missing prerequisite');
+    for (let i = 0; i < ready.length; i++) {
+      for (const child of dependents.get(ready[i]) || []) {
+        remaining.set(child, remaining.get(child) - 1);
+        if (!remaining.get(child)) ready.push(child);
+      }
+    }
+    if (ready.length !== tasks.length)
+      throw new Error('These tasks would depend on each other. Remove a prerequisite.');
+  }
+  function unlinkMissing(tasks) {
+    if (!tasks.some((t) => t.depends?.length)) return tasks;
+    const ids = new Set(tasks.map((t) => t.id));
+    return tasks.map((t) =>
+      t.depends?.some((key) => !ids.has(key))
+        ? { ...t, depends: t.depends.filter((key) => ids.has(key)) }
+        : t,
+    );
+  }
+  function blocked(tasks, item) {
+    return (
+      !!item?.depends?.length &&
+      tasks.some((t) => !t.completed && !t.deleted && item.depends.includes(t.id))
+    );
+  }
   // Rebuild every object from known fields. Invalid backups must fail as a
   // whole, before the caller replaces any existing tasks or preferences.
   function validate(state) {
@@ -197,6 +278,10 @@
       return clean;
     });
 
+    checkLinks(tasks);
+    let size = 0;
+    for (const item of tasks) for (const file of item.files) size += file.size;
+    if (size > plannerFileLimit) throw new Error('Attachments exceed 1.5 MB. Remove a file and try again.');
     const { settings = {} } = state;
     check(record(settings), 'settings');
     const preferences = {};
@@ -302,6 +387,10 @@
       monthDay,
       completed: '',
       nextId: '',
+      spent: 0,
+      stage: 'todo',
+      files: [],
+      depends: [],
       deadline: item.deadline ? addDays(item.deadline, offset) : '',
       checklist: item.checklist.map((entry) => ({ ...entry, done: false })),
     });
@@ -313,6 +402,7 @@
     if (index < 0 || state.tasks[index].deleted) return state;
     const tasks = state.tasks.slice();
     const current = tasks[index];
+    if (!current.completed && blocked(tasks, current)) throw new Error('Complete the prerequisites first.');
     const updated = { ...current, completed: current.completed ? '' : date };
     // Keep this marker even after reopening or deleting the next task. It is
     // a history marker, not a live reference. Edits to later tasks survive.
@@ -326,6 +416,12 @@
   }
 
   const api = Object.freeze({
+    newId,
+    blocked,
+    unlinkMissing,
+    checkLinks,
+    fileLimit,
+    plannerFileLimit,
     today,
     isDate,
     addDays,

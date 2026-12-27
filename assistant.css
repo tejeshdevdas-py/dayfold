@@ -1,0 +1,375 @@
+/* Smart planning */
+.ai-layout,
+.ai-dialog {
+  --suggestion: #209a89;
+  --overload: #c45034;
+  --ai-note: color-mix(in srgb, var(--muted) 78%, var(--ink));
+}
+.ai-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 14px;
+}
+.ai-card {
+  min-width: 0;
+  padding: 22px;
+  background: var(--surface, #fff);
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  box-shadow: 0 2px 6px #14264905;
+}
+.ai-card h2 {
+  font-size: 17px;
+  letter-spacing: -0.03em;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.ai-card p,
+.ai-dialog p,
+.ai-card small {
+  margin: 4px 0 0;
+  color: var(--ai-note);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ai-header,
+.ai-header label,
+.ai-key,
+.ai-actions,
+.ai-proposal,
+.ai-footer,
+.ai-priorities li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.ai-header,
+.ai-actions {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.ai-header label {
+  color: var(--ai-note);
+  gap: 8px;
+}
+.ai-header select {
+  font-size: 13px;
+  width: 82px;
+  margin: 0;
+  height: 36px;
+  color: var(--ink);
+  background: var(--surface, #fff);
+  border-color: var(--rule);
+}
+.ai-week {
+  grid-column: 1/-1;
+}
+.ai-days,
+.ai-priorities {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ai-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 18px;
+  margin: 20px 0 15px;
+}
+.ai-days li {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  color: var(--ai-note);
+  font-size: 12px;
+  font-weight: 510;
+  min-width: 0;
+}
+.ai-days li:first-child span {
+  color: var(--blue);
+}
+.ai-days strong {
+  font-size: 17px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.ai-track {
+  display: flex;
+  flex: none;
+  width: 100%;
+  height: 8px;
+  margin-top: 4px;
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--rule);
+}
+.ai-track i,
+.ai-key span::before {
+  background: var(--blue);
+}
+.ai-track b,
+.ai-key span:last-child::before {
+  background: var(--suggestion);
+}
+.ai-over .ai-track i {
+  background: var(--overload);
+}
+.ai-key {
+  color: var(--ai-note);
+  gap: 18px;
+  font-size: 12px;
+}
+.ai-key span::before {
+  content: '';
+  display: inline-block;
+  margin-right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.ai-card .ai-warning,
+.ai-card .ai-insight {
+  color: var(--ink);
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--overload) 10%, transparent);
+}
+.ai-card .ai-insight {
+  background: var(--wash);
+}
+.ai-scroll {
+  max-height: 328px;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.ai-actions {
+  margin: 8px 0 0 -3px;
+}
+.ai-card .link {
+  min-height: 34px;
+  height: auto;
+  font-size: 13px;
+}
+.ai-proposal,
+.ai-priorities li {
+  min-height: 64px;
+  border-bottom: 1px solid var(--rule);
+  padding: 10px 4px;
+}
+.ai-proposal {
+  cursor: pointer;
+}
+.ai-proposal input[type='checkbox'] {
+  width: 17px;
+  height: 17px;
+}
+.ai-content {
+  color: var(--ink);
+  min-width: 0;
+  display: block;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.ai-edit,
+.ai-content strong {
+  font-size: 14px;
+  font-weight: 550;
+  text-align: left;
+  display: block;
+  overflow-wrap: anywhere;
+}
+.ai-edit {
+  color: var(--ink);
+  width: 100%;
+  white-space: normal;
+}
+.ai-content small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+}
+.ai-when {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 530;
+  color: var(--blue);
+}
+.ai-footer {
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+.ai-card details,
+.ai-priorities {
+  margin-top: 10px;
+}
+.ai-card details summary {
+  font-weight: 540;
+  color: var(--body);
+  cursor: pointer;
+  padding: 9px 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.ai-card details .ai-edit {
+  color: var(--blue);
+  font-size: 13px;
+  padding: 8px 4px;
+}
+.ai-priorities li:last-child {
+  border-bottom: 0;
+}
+.ai-rank {
+  color: var(--ai-note);
+  font-size: 12px;
+  font-weight: 600;
+  min-width: 14px;
+}
+.ai-level.high {
+  color: var(--ink);
+  font-weight: 560;
+}
+.ai-level.high::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: var(--overload);
+}
+.ai-card .ai-empty {
+  padding: 18px;
+  border-radius: 10px;
+  margin-top: 16px;
+  background: var(--hover);
+}
+.ai-numbers {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 18px 0 14px;
+  gap: 8px;
+}
+.ai-numbers div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 3px;
+}
+.ai-numbers dt {
+  color: var(--ai-note);
+  font-size: 12px;
+}
+.ai-numbers dd {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 625;
+  line-height: 1.15;
+  letter-spacing: -0.05em;
+}
+.ai-optional {
+  margin-top: 15px;
+}
+.ai-optional .secondary {
+  font-size: 13px;
+}
+.ai-card .ai-note,
+.ai-dialog .ai-note {
+  font-size: 12px;
+  margin-top: 9px;
+}
+.ai-dialog h3 {
+  font-size: 15px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+.ai-dialog textarea {
+  line-height: 1.7;
+}
+.ai-dialog .footer {
+  flex-wrap: wrap;
+}
+@media (hover: hover) {
+  .ai-proposal:hover {
+    background: var(--hover);
+  }
+  .ai-edit:hover {
+    color: var(--blue);
+  }
+}
+@media (max-width: 1090px) {
+  .ai-days {
+    gap: 12px;
+  }
+  .ai-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 640px) {
+  .ai-card {
+    padding: 16px;
+  }
+  .ai-days {
+    grid-template-columns: 1fr;
+    gap: 10px;
+    margin: 15px 0;
+  }
+  .ai-days li {
+    display: grid;
+    grid-template-columns: 42px minmax(0, 1fr) 68px;
+    gap: 8px;
+    align-items: center;
+  }
+  .ai-days strong {
+    grid-column: 3;
+    grid-row: 1;
+    text-align: right;
+    font-size: 13px;
+  }
+  .ai-track {
+    grid-column: 2;
+    grid-row: 1;
+    margin: 0;
+  }
+  .ai-card .link,
+  .ai-proposal {
+    padding: 5px 0;
+    min-height: 42px;
+  }
+  .ai-proposal,
+  .ai-priorities li {
+    gap: 8px;
+  }
+  .ai-priorities li {
+    padding-inline: 0;
+  }
+  .ai-header select,
+  .ai-dialog textarea {
+    font-size: 16px;
+  }
+  .ai-header label {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .ai-rank,
+  .ai-priorities .link svg {
+    display: none;
+  }
+  .ai-numbers dt {
+    font-size: 11px;
+  }
+  .ai-when {
+    max-width: 32%;
+    white-space: normal;
+    text-align: right;
+  }
+  .ai-actions {
+    margin-inline: 0;
+    gap: 6px;
+  }
+}

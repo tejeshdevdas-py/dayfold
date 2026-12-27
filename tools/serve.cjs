@@ -8,9 +8,13 @@ function appServer() {
   const files = new Map();
   const types = {
     'text/html': ['index.html'],
-    'text/css': ['styles.css'],
+    'text/css': ['styles.css', 'studio.css', 'boards.css', 'rhythm.css', 'assistant.css'],
     'text/javascript': [
       'model.js',
+      'studio.js',
+      'boards.js',
+      'rhythm.js',
+      'assistant.js',
       'store.js',
       'icons.js',
       'seed.js',

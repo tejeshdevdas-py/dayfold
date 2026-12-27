@@ -250,8 +250,19 @@ test(
       (await read()).planner.tasks.map((t) => t.title),
       ['Keep this other task', 'Offline title'],
     );
+    const accountKey = 'dayfold.auth.dayfoldexample123456.planner.' + user.id;
+    const timerKey = accountKey + '.focus.v1';
+    await b.page.evaluate(
+      (key) => localStorage.setItem(key, JSON.stringify({ started: Date.now() })),
+      timerKey,
+    );
+    b.page.once('dialog', (d) => d.dismiss());
+    await b.press('signout');
+    assert.ok(await b.page.evaluate((key) => localStorage.getItem(key), timerKey));
+    b.page.once('dialog', (d) => d.accept());
     await b.press('signout');
     await b.page.getByText('Local note', { exact: true }).waitFor();
+    assert.equal(await b.page.evaluate((key) => localStorage.getItem(key), timerKey), null);
     assert.equal(await b.page.locator('.row .task-title').filter({ hasText: 'Offline title' }).count(), 0);
     await b.page.reload();
     await b.page.getByText('Local note', { exact: true }).waitFor();
@@ -259,7 +270,6 @@ test(
     await a.sync('Synced');
     await a.close();
     await a.page.getByText('Offline title', { exact: true }).waitFor();
-    const accountKey = 'dayfold.auth.dayfoldexample123456.planner.' + user.id;
     assert.equal(await b.page.evaluate((key) => localStorage.getItem(key), accountKey), null);
     // Let PostgreSQL revoke a running session. An edit made before the client
     // learns about expiry must stay local, and the cloud copy remains portable.

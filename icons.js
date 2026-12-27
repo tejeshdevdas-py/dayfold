@@ -1,6 +1,16 @@
 // Drawn on a 24-point grid. Colors on the primary views identify their purpose.
 (() => {
   const paths = {
+    bolt: 'M14 2 4 14h7l-1 8 10-13h-7z',
+    commands: 'M6 9h12a3 3 0 1 0-3-3v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3Z',
+    spark: 'm10 4 2.2 6.8L19 13l-6.8 2.2L10 22l-2.2-6.8L1 13l6.8-2.2zM19 2v6m-3-3h6',
+    board: 'M3 4h5v15H3zM10 4h5v9h-5zM17 4h4v12h-4z',
+    grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    chart: 'M4 20V10m6 10V4m6 16v-7m5 7H2',
+    target: 'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 9-9m-4 0v4h4',
+    timer: 'M20 14a8 8 0 1 1-16 0 8 8 0 0 1 16 0ZM10 2h4m-2 0v4m0 8 3-3m3-4 2-2',
+    clip: 'M9 13.5 16 6.5a3 3 0 0 1 4.2 4.2l-9.5 9.5a5 5 0 0 1-7-7L14 3',
+    chain: 'M10 14l4-4M7 10l-2 2a5 5 0 0 0 7 7l2-2M10 7l2-2a5 5 0 0 1 7 7l-2 2',
     lock: 'M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2Zm1 0V7a5 5 0 0 1 10 0v3m-5 4v3',
     bell: 'M5 10a7 7 0 1 1 14 0v3l2 4H3l2-4v-3ZM9.8 20a2.5 2.5 0 0 0 4.4 0M12 2v1',
     cloud: 'M6 19a5 5 0 0 1-1-9.9 7 7 0 0 1 13.7-1A5.6 5.6 0 0 1 18 19Z',

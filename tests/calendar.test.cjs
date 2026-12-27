@@ -20,6 +20,24 @@ const task = (fields = {}) =>
 const planner = (...tasks) => ({ version: 1, tasks, projects: [], settings: {} });
 const unfold = (ics) => ics.replace(/\r\n /g, '').split('\r\n');
 
+test('calendar schedule exports timed and all-day tasks, skipping private details and samples', () => {
+  const contents = calendar.schedule(
+    planner(
+      task({ estimate: 75 }),
+      task({ id: 'day', time: '', timeZone: '', reminder: null, title: 'All day' }),
+      task({ id: 'sample', sample: true, title: 'Fake' }),
+      task({ id: 'complete', completed: '2025-03-08', title: 'Done' }),
+    ),
+    now,
+  );
+  const entries = unfold(contents);
+  assert.ok(entries.includes('DTSTART:20250309T073000Z'));
+  assert.ok(entries.includes('DTEND:20250309T084500Z'));
+  assert.ok(entries.includes('DTSTART;VALUE=DATE:20250309'));
+  assert.equal(entries.filter((x) => x === 'BEGIN:VALARM').length, 1);
+  assert.doesNotMatch(contents, /Fake|Done|Private notes/);
+});
+
 test('calendar exports the UTC task start and a relative alert across the spring clock change', () => {
   const state = planner(task({ reminder: 120 }));
   const display = Date.parse('2025-03-09T05:30:00Z');

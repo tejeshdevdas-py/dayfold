@@ -1,6 +1,6 @@
 {
   "name": "dayfold-planner",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "A local-first daily planner for tasks, checklists and projects",
   "license": "MIT",
   "private": true,
@@ -15,6 +15,7 @@
     "test:endurance": "node tests/endurance.cjs",
     "test:cloud": "node tests/cloud-browser.cjs && node tests/sync-browser.cjs",
     "test:alerts": "node tests/alerts-browser.cjs",
+    "test:studio": "node tests/studio-browser.cjs && node tests/assistant-browser.cjs && node tests/boards-browser.cjs && node tests/rhythm-browser.cjs",
     "test:database": "node tests/database.cjs",
     "benchmark": "node tools/model-benchmark.cjs",
     "tune": "node tools/tune.cjs"

@@ -156,6 +156,10 @@ async function backups(page) {
   await taskRow(page, sample).waitFor({ state: 'hidden' });
   await taskRow(page, title).waitFor();
 
+  await page.locator('#side [data-view=focus]').click();
+  await page.locator('#main [data-action=rh-start]').click();
+  const timer = () => page.evaluate(() => JSON.parse(localStorage.getItem('dayfold.v1.focus.v1')));
+  assert.ok((await timer()).started);
   await settings.click();
   const [chooser] = await Promise.all([
     page.waitForEvent('filechooser'),
@@ -163,6 +167,7 @@ async function backups(page) {
   ]);
   await confirmAction(page, () => chooser.setFiles(file));
   await taskRow(page, sample).waitFor();
+  assert.equal(await timer(), null);
   await page.reload();
   await taskRow(page, sample).waitFor();
   await taskRow(page, title).waitFor();

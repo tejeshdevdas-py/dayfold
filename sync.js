@@ -158,9 +158,38 @@
     });
     projects = projects.filter((p) => !discard.has(p.id));
     const ids = new Set(projects.map((p) => p.id));
-    const tasks = mergedTasks.map((task) =>
+    let tasks = mergedTasks.map((task) =>
       task.projectId && !ids.has(task.projectId) ? { ...task, projectId: '' } : task,
     );
+    if (tasks.some((t) => t.depends?.length)) {
+      const model = globalThis.DayModel;
+      tasks = model.unlinkMissing(tasks);
+      try {
+        model.checkLinks(tasks);
+      } catch {
+        // Two individually valid graphs can form a cycle when combined.
+        conflicts.push({ kind: 'links', id: 'depends', label: 'Task prerequisites' });
+        const preferred = index((preferRemote ? remote : local).tasks);
+        tasks = model.unlinkMissing(
+          tasks.map((t) => ({ ...t, depends: preferred.get(t.id)?.depends || [] })),
+        );
+      }
+    }
+    const combinedBytes = tasks.reduce(
+      (n, t) => n + (t.files?.reduce((bytes, f) => bytes + f.size, 0) || 0),
+      0,
+    );
+    if (combinedBytes > globalThis.DayModel.plannerFileLimit) {
+      // Both planners fit separately. Let the user choose the attachment
+      // collection without throwing away independent task or note edits.
+      conflicts.push({
+        kind: 'files',
+        id: 'files',
+        label: 'All attachments (combined size exceeds 1.5 MB)',
+      });
+      const source = index((preferRemote ? remote : local).tasks);
+      tasks = tasks.map((t) => ({ ...t, files: source.get(t.id)?.files || [] }));
+    }
     const preferences = {};
     for (const key of sortedKeys(base.settings, local.settings, remote.settings)) {
       const read = (obj) => (Object.hasOwn(obj, key) ? obj[key] : undefined);

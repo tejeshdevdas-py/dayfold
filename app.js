@@ -58,7 +58,7 @@
   const colors = ['#8365e8', '#21ac8f', '#f19840', '#e36990', '#4285ea', '#ed6553', '#29b4d2', '#818997'];
   const initial = () => ({ version: 1, tasks: [], projects: [], settings: {} });
   // Limit first paint and append rows on demand. See tools/tune.cjs.
-  const batch = { first: 32, next: 16, results: 12 };
+  const batch = { first: 16, next: 16, results: 24 };
   let db,
     state,
     view = 'today',
@@ -90,6 +90,135 @@
   // Only retain indexes for the current immutable snapshot. The day is part of
   // the cache key so overdue tasks and relative dates change at local midnight.
   let indexed, indexedDate, byTask, byProject, projectCounts, smartLists, tagList, searchIndex;
+
+  const tools = {
+    calendar: ['Calendar', 'calendar', '#3976de', 'Day, week and month'],
+    plan: ['Plan my day', 'spark', '#855cd8', 'Priority and scheduling suggestions'],
+    board: ['Board', 'board', '#139575', 'Move tasks through each stage'],
+    matrix: ['Priority matrix', 'grid', '#cf7028', 'Sort by urgency and importance'],
+    focus: ['Focus', 'timer', '#625ad2', 'One task at a time'],
+    habits: ['Habits', 'repeat', '#109273', 'Build a routine'],
+    goals: ['Goals', 'target', '#d06948', 'Track milestones'],
+    insights: ['Insights', 'chart', '#367ccc', 'Activity and reports'],
+    templates: ['Templates', 'duplicate', '#9362ca', 'Reusable projects and checklists'],
+  };
+  for (const [k, [label, art, color]] of Object.entries(tools)) {
+    labels[k] = label;
+    views[k] = [art, color];
+  }
+  let studio,
+    boards,
+    rhythm,
+    assistant,
+    modules = {},
+    bulk = false,
+    selected = new Set();
+  const editing = () =>
+    ['editor', 'project-form', 'search', 'capture', 'commands'].includes(dialogKind) ||
+    !!modal.querySelector('form[data-module]');
+  const blockedTask = (t) =>
+    t?.depends?.some((key) => {
+      const before = byId(key);
+      return before && !before.completed && !before.deleted;
+    }) || false;
+  function resetBulk() {
+    bulk = false;
+    selected.clear();
+  }
+  function records(prefix) {
+    const found = [];
+    for (const [key, value] of Object.entries(state?.settings || {})) {
+      if (!key.startsWith(prefix) || typeof value !== 'string') continue;
+      try {
+        const item = JSON.parse(value);
+        if (typeof item?.id === 'string' && /^[a-zA-Z0-9_-]+$/.test(item.id) && key === prefix + item.id)
+          found.push(item);
+      } catch {
+        /* Leave unfamiliar optional settings untouched. */
+      }
+    }
+    return found;
+  }
+  async function update(change, message) {
+    let saved = false;
+    await write(() => {
+      if (changed) throw new Error('Your planner changed in another tab. Close this window and try again.');
+      const next = change(state);
+      if (next && next !== state) saved = save(next, message);
+    });
+    return saved;
+  }
+  function setupTools() {
+    const api = {
+      main,
+      modal,
+      h,
+      button,
+      ib,
+      option,
+      checked,
+      tools,
+      labels,
+      openDialog,
+      closeDialog,
+      notify,
+      report,
+      go,
+      render,
+      state: () => state,
+      date: () => date,
+      view: () => view,
+      scope: () => db?.key,
+      edit: (id) => {
+        const item = byId(id);
+        if (item && !item.deleted) editTask(item);
+      },
+      add: (fields = {}) => editTask(M.task(fields), true),
+      toggle: (id) =>
+        update((s) => M.toggle(s, id, date), byId(id)?.completed ? 'Task reopened' : 'Task completed'),
+      blocked: blockedTask,
+      update,
+      records,
+      id: M.newId,
+      put: (prefix, item, message) =>
+        update(
+          (s) => ({ ...s, settings: { ...s.settings, [prefix + item.id]: JSON.stringify(item) } }),
+          message,
+        ),
+      remove: (prefix, id, message) =>
+        update((s) => {
+          const settings = { ...s.settings };
+          delete settings[prefix + id];
+          return { ...s, settings };
+        }, message),
+      run: (actionName, attrs = {}) => action({ dataset: { action: actionName, ...attrs } }),
+      endBulk: resetBulk,
+      selection: () => [...selected],
+      filter: () => filter,
+      tags,
+      settings,
+    };
+    studio = DayStudio.create(api);
+    boards = DayBoards.create(api);
+    rhythm = DayRhythm.create(api);
+    assistant = DayAssistant.create(api);
+    modules = { st: studio, bd: boards, rh: rhythm, ai: assistant };
+  }
+  function moduleFor(key) {
+    if (['calendar', 'board', 'matrix'].includes(key)) return boards;
+    if (['focus', 'habits', 'goals', 'insights'].includes(key)) return rhythm;
+    if (key === 'plan') return assistant;
+    if (key === 'templates') return studio;
+  }
+  function submitTool(e) {
+    if (!e.target.dataset.module) return false;
+    e.preventDefault();
+    const module = modules[e.target.dataset.module];
+    Promise.resolve()
+      .then(() => module?.submit?.(e.target))
+      .catch(report);
+    return true;
+  }
   function indexSnapshot() {
     if (indexed === state && indexedDate === date) return;
     indexed = state;
@@ -119,7 +248,8 @@
   const byId = (id) => byTask.get(id);
   const proj = (id) => byProject.get(id);
   function list(v) {
-    if (!smartLists.has(v)) smartLists.set(v, M.list(state, v, date));
+    if (!smartLists.has(v))
+      smartLists.set(v, v.startsWith('smart:') ? studio.matches(v.slice(6)) : M.list(state, v, date));
     return smartLists.get(v);
   }
   const tags = () => tagList;
@@ -264,8 +394,9 @@
       if (!location.hash.startsWith('#task=')) pendingTask = null;
     }
     historyScope = M.task().id;
-    if (dialogKind === 'editor' || dialogKind === 'project-form' || dialogKind === 'search')
-      closeDialog(true);
+    if (modal.open && !modal.classList.contains('account') && dialogKind !== 'settings') closeDialog(true);
+    resetBulk();
+    for (const m of Object.values(modules)) m.reset?.();
     unwatch?.();
     reminders.update(null);
     try {
@@ -283,7 +414,7 @@
     view = 'today';
     visibleRows = batch.first;
     unwatch = db.watch(window, () => {
-      if (['editor', 'project-form', 'search'].includes(dialogKind)) {
+      if (editing()) {
         changed = true;
         report(
           new Error('Changes in another tab. Copy any unsaved text, then close this window to reload.'),
@@ -294,9 +425,10 @@
     openReminder();
   }
   function start() {
+    setupTools();
     cloud = DayCloud.create({
       source: useSource,
-      busy: () => ['editor', 'project-form', 'search'].includes(dialogKind),
+      busy: editing,
       onUpdate: (info) => preferences.update(info),
       onNotice: (message) => {
         if (!modal.open) notify(message, 'account', 'Review');
@@ -316,6 +448,10 @@
       read: () => state,
     });
     useSource(null);
+    if (state && location.hash === '#capture') {
+      history.replaceState(null, '', location.pathname + location.search);
+      studio.capture();
+    }
     if (state)
       cloud
         .start()
@@ -350,14 +486,23 @@
   }
   function navigation() {
     const page = (k) =>
-      nav(k, labels[k], styleIcon(...views[k]), ['inbox', 'today'].includes(k) ? list(k).length : 0);
+      studio.hidden(k)
+        ? ''
+        : nav(k, labels[k], styleIcon(...views[k]), ['inbox', 'today'].includes(k) ? list(k).length : 0);
     const heading = (name, action) =>
       `<div class="side-heading">${button('section', h(name) + icon(collapsed.has(name) ? 'forward' : 'down', 13), '', '', 'data-value="' + name + '" aria-expanded="' + !collapsed.has(name) + '"')}${action ? ib(action, 'New project', 'plus', '', 17) : ''}</div>`;
+    const saved = studio.smartLists();
+    const toolsNav = Object.keys(tools)
+      .slice(2)
+      .filter((key) => !studio.hidden(key));
     const scroll = side.querySelector('.side-scroll')?.scrollTop || 0;
     side.innerHTML = `<div class="brand"><img src="./mark.svg" width="32" height="32" alt="">Dayfold${ib('panel', 'Close sidebar', 'panel', '', 19)}</div>
- <div class="side-search">${button('search', 'Search <kbd>' + (navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K') + '</kbd>', 'search', 'search-button')}</div>
+ <div class="side-search">${button('search', 'Search <kbd>' + (navigator.platform.includes('Mac') ? '⌘ K' : 'Ctrl K') + '</kbd>', 'search', 'search-button')}${ib('st-commands', 'Command palette', 'commands', 'title="Commands (Ctrl Shift K)"')}</div>
  <nav class="side-scroll" aria-label="Lists">
  ${Object.keys(views).slice(0, 6).map(page).join('')}
+ ${page('calendar')}${page('plan')}
+ ${saved.length ? `<section>${heading('Smart lists')}${collapsed.has('Smart lists') ? '' : saved.map((x) => nav('smart:' + x.id, x.name, icon('sliders', 17))).join('')}</section>` : ''}
+ ${toolsNav.length ? `<section>${heading('Workspace')}${collapsed.has('Workspace') ? '' : toolsNav.map(page).join('')}</section>` : ''}
  <section>${heading('Projects', 'project')}${collapsed.has('Projects') ? '' : state.projects.map((p) => nav('project:' + p.id, p.name, projectRing(p, 19))).join('') || button('project', 'New project', 'plus', 'quiet')}</section>
  ${
    tags().length
@@ -384,6 +529,7 @@
   function go(next, addHistory = true) {
     if (modal.open && !closeDialog()) return;
     if (!state) return;
+    resetBulk();
     visibleRows = batch.first;
     pop.hidePopover();
     document.body.classList.remove('expanded');
@@ -391,7 +537,11 @@
     view = next;
     filter = '';
     sort = 'manual';
-    collapsed = new Set([...collapsed].filter((k) => ['Tags', 'Projects'].includes(k)).concat('Completed'));
+    collapsed = new Set(
+      [...collapsed]
+        .filter((k) => ['Tags', 'Projects', 'Workspace', 'Smart lists'].includes(k))
+        .concat('Completed'),
+    );
     render();
     main.scrollTop = 0;
     main.focus({ preventScroll: true });
@@ -402,6 +552,11 @@
     const detail = (name, label, cls = '') =>
       `<span class="detail ${cls}">${icon(name, 15)}${h(label)}</span>`;
     const flags = [
+      blockedTask(t) ? detail('chain', 'Blocked', 'dependency') : '',
+      t.files.length ? detail('clip', t.files.length) : '',
+      t.priority === 'high'
+        ? '<span title="High priority" class="due">' + icon('flag', 15) + '</span>'
+        : '',
       t.reminder != null
         ? '<span class="reminder-flag" title="Reminder set">' + icon('bell', 15) + '</span>'
         : '',
@@ -431,6 +586,7 @@
   }
   function row(t, movable) {
     const complete = !!t.completed;
+    if (bulk && !t.deleted && !complete) return studio.selectRow(t, selected.has(t.id), metadata(t));
     return `<div class="row${complete ? ' complete' : ''}" ${data(t.id)}${movable ? ' draggable="true"' : ''}>
  ${movable ? '<span class="grip">' + icon('grip', 14) + '</span>' : ''}
  ${t.deleted ? ib('restore', 'Restore ' + t.title, 'undo', data(t.id)) : button('toggle', complete ? icon('check', 15) : '', '', 'toggle', `${data(t.id)} role="checkbox" aria-checked="${complete}" aria-label="${h(t.title)}"`)}
@@ -577,8 +733,15 @@
     pop.hidePopover();
     const project = view.startsWith('project:') ? proj(view.slice(8)) : null,
       tag = view.startsWith('tag:') ? view.slice(4) : '';
-    if (!project && !tag && !Object.hasOwn(labels, view)) view = 'today';
-    const title = project?.name || (tag ? '#' + tag : labels[view]),
+    studio.theme();
+    const smart = view.startsWith('smart:') && studio.smartLists().find((x) => x.id === view.slice(6));
+    if (!project && !tag && !smart && !Object.hasOwn(labels, view)) view = 'today';
+    const module = moduleFor(view);
+    if (module) {
+      observer?.disconnect();
+      pending = [];
+    }
+    const title = smart?.name || project?.name || (tag ? '#' + tag : labels[view]),
       today = view === 'today';
     navigation();
     document.title = title + ' · Dayfold';
@@ -588,7 +751,8 @@
     if (sort === 'title') tasks.sort((a, b) => a.title.localeCompare(b.title));
     if (sort === 'time') tasks.sort((a, b) => (a.time || 'z').localeCompare(b.time || 'z'));
     if (sort === 'deadline') tasks.sort((a, b) => (a.deadline || 'z').localeCompare(b.deadline || 'z'));
-    let sub = plural(tasks.length);
+    if (sort === 'priority') tasks.sort((a, b) => studio.score(a) - studio.score(b));
+    let sub = module ? tools[view][3] : plural(tasks.length);
     if (today) {
       const total = tasks.length + completed.length;
       sub =
@@ -601,24 +765,32 @@
         ? projectRing(project, 31)
         : tag
           ? icon('hash', 29)
-          : styleIcon(...views[view], 33);
+          : smart
+            ? icon('sliders', 29)
+            : styleIcon(...views[view], 33);
     const add =
       view === 'trash'
         ? button('empty-trash', 'Empty trash', 'trash', 'secondary danger', tasks.length ? '' : 'disabled')
         : view === 'logbook'
           ? button('go', 'Today', 'today', 'secondary', 'data-view="today"')
           : button('new', 'New task', 'plus', 'primary', 'title="New task (N)"', 19);
-    main.innerHTML = `<div class="content">
+    main.innerHTML = `<div class="content${module ? ' studio' : ''}">
  <div class="topline">${ib('panel', 'Open sidebar', mobile.matches ? 'menu' : 'panel', '', 21)}<span><img src="./mark.svg" width="23" height="23" alt="">Dayfold</span>${ib('search', 'Search', 'search', '', 21)}</div>
  <header class="hero${today ? ' today' : ''}">${today ? '<img class="landscape" alt="" src="./landscape.svg">' : ''}
  <div class="intro">${today ? '<div class="date">' + fmt(date, { weekday: 'long', month: 'long', day: 'numeric' }) + '</div>' : ''}
  <h1>${art}<span>${h(title)}</span></h1><div class="sub">${sub}</div></div></header>
- <div class="toolbar">${add}
+ ${
+   bulk
+     ? studio.bulkBar(selected.size, tasks.length)
+     : `<div class="toolbar"><div class="tool-pair">${add}${ib('st-capture', 'Quick capture', 'bolt', 'title="Quick capture (Q)"')}</div>
  <div class="options">${filter ? button('reset-filter', h(filter), 'close', 'chip', 'title="Clear filter"') : ''}
- ${button('view', 'View' + icon('down', 14), 'sliders', 'secondary' + (sort !== 'manual' || filter ? ' active' : ''), 'aria-label="View options" aria-haspopup="true"', 16)}
+ ${module ? ib('st-commands', 'Command palette', 'commands') : button('view', 'View' + icon('down', 14), 'sliders', 'secondary' + (sort !== 'manual' || filter ? ' active' : ''), 'aria-label="View options" aria-haspopup="true"', 16)}
  ${ib('more', 'More options', 'more', 'aria-haspopup="true"', 21)}</div></div>
- <div id="groups">${groups(tasks, completed)}</div>
+`
+ }
+ <div id="groups">${module ? module.render(view) : groups(tasks, completed)}</div>
  </div>`;
+    for (const m of Object.values(modules)) m.refresh?.();
     const more = main.querySelector('[data-action=load-more]');
     if (more) observer?.observe(more);
   }
@@ -655,9 +827,17 @@
     menuAt(
       el,
       `<div class="caption">Sort by</div>` +
-        Object.entries({ manual: 'Manual order', title: 'Task name', time: 'Time', deadline: 'Deadline' })
+        Object.entries({
+          manual: 'Manual order',
+          title: 'Task name',
+          time: 'Time',
+          deadline: 'Deadline',
+          priority: 'Smart priority',
+        })
           .map(([v, label]) => choice('sort', v, label, sort === v))
           .join('') +
+        '<hr>' +
+        menuItem('st-smart', 'Save a smart list', 'sliders') +
         (available.length
           ? '<hr><div class="caption">Filter by tag</div>' +
             choice('filter', '', 'All tags', !filter) +
@@ -674,6 +854,17 @@
           menuItem('delete-project', 'Delete project', 'trash', data(id), 'danger') +
           '<hr>'
         : '') +
+        (view.startsWith('smart:')
+          ? menuItem('st-smart', 'Edit smart list', 'edit', data(view.slice(6)))
+          : '') +
+        (id ? menuItem('st-save-template', 'Save as template', 'duplicate', data(id)) : '') +
+        (!moduleFor(view) && !['logbook', 'trash'].includes(view)
+          ? menuItem('bulk', 'Select tasks', 'done')
+          : '') +
+        menuItem('st-capture', 'Quick capture', 'bolt') +
+        menuItem('st-commands', 'Command palette', 'commands') +
+        menuItem('go', 'Templates', 'duplicate', 'data-view="templates"') +
+        (view === 'calendar' ? menuItem('st-export-schedule', 'Export schedule (.ics)', 'download') : '') +
         menuItem('search', 'Search tasks', 'search') +
         menuItem('project', 'New project', 'project') +
         menuItem('expand', 'Expand all lists', 'list') +
@@ -694,6 +885,9 @@
       html = item('edit', 'Edit task', 'edit');
       if (!t.completed) {
         html +=
+          '<hr>' +
+          item('start-focus', 'Focus on task', 'timer') +
+          item('breakdown', 'Break into steps', 'spark') +
           '<hr>' +
           item('schedule', 'Today', 'sun', '', 'data-value="day"') +
           item('schedule', 'This evening', 'moon', '', 'data-value="evening"') +
@@ -726,11 +920,11 @@
     baseline = signature();
   }
   function signature() {
-    const form = modal.querySelector('#task-form, #project-form');
+    const form = modal.querySelector('#task-form, #project-form, form[data-module]');
     return form ? JSON.stringify([...new FormData(form)]) : '';
   }
   function dirty() {
-    return modal.open && baseline !== signature();
+    return modal.open && (baseline !== signature() || (dialogKind === 'editor' && studio.filesDirty()));
   }
   function closeDialog(force = false) {
     if (!force && dirty() && !window.confirm('Discard your unsaved changes?')) return false;
@@ -771,6 +965,7 @@
   }
   function editTask(t, create = false) {
     draft = t;
+    studio.beginEdit(t);
     const kind = M.isDate(t.when)
       ? t.when === date
         ? 'today'
@@ -803,9 +998,11 @@
       'editor',
       create ? 'New task' : 'Edit task',
       `
- <form id="task-form" autocomplete="off">
+ <form id="task-form" data-edit-id="${h(t.id)}" autocomplete="off">
  <input id="task-title" name="title" type="text" aria-label="Task title" maxlength="500" required placeholder="What needs doing?" value="${h(t.title)}">
+ ${create ? '<div id="st-suggestion" aria-live="polite"></div>' : ''}
  <textarea rows="2" name="notes" placeholder="Add notes…" aria-label="Notes" maxlength="50000">${h(t.notes)}</textarea>
+ ${studio.notesBar(t)}
  <div id="checks">${t.checklist.map(checkLine).join('')}</div>
  ${button('add-check', 'Add checklist item', 'plus', 'link', '', 16)}
  <div class="fields">
@@ -825,6 +1022,7 @@
    .map((t) => option(t, t))
    .join('')}</datalist>
  </div>
+ ${studio.advanced(t)}
  ${footer(create ? 'Add task' : 'Save changes', create ? '' : ib('trash', 'Move to trash', 'trash', data(t.id)))}
  </form>`,
       '#task-title',
@@ -877,8 +1075,13 @@
         done: line.querySelector('[name=done]').checked,
       }))
       .filter((i) => i.text);
+    const extras = studio.readExtras(form);
+    // A focus session can finish while this draft is open. Retain its exact
+    // seconds unless the user explicitly edited the tracked time.
+    if (!create && f.tracked.value === f.tracked.defaultValue) extras.spent = byId(draft.id).spent;
     const task = M.task({
       ...draft,
+      ...extras,
       title: f.title.value,
       notes: f.notes.value,
       checklist,
@@ -1024,13 +1227,14 @@
       'settings',
       'Settings',
       `
+ <section><h3>Appearance & sidebar</h3><div class="actions">${button('st-appearance', 'Customize', 'sliders', 'secondary')}${button('st-commands', 'Commands', 'commands', 'secondary')}</div></section>
  <section id="account-card">${preferences.accountCard()}</section>
  <section id="alerts-card">${preferences.alertsCard()}</section>
- <section><h3>Backups</h3><p>Keep a copy of the current planner. Import replaces its tasks and projects.</p>
+ <section><h3>Backups</h3><p>Export the entire planner, including attachments. Import replaces tasks, projects, habits, goals, reports and settings.</p>
  <div class="actions">${button('export', 'Export backup', 'download', 'secondary')}${button('import', 'Import backup', 'upload', 'secondary')}</div>
  <input id="import" type="file" accept=".json,application/json" hidden></section>
  ${samples ? `<section><h3>Sample planner</h3><p>Remove the example tasks and unused sample projects. Tasks you created or edited will stay.</p>${button('remove-samples', 'Clear sample data', 'trash', 'secondary danger')}</section>` : ''}
- <section><h3>Dayfold 2.1</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
+ <section><h3>Dayfold 3.0</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
     );
   }
   function help() {
@@ -1040,6 +1244,9 @@
       'Keyboard shortcuts',
       Object.entries({
         'New task': 'N',
+        'Quick capture': 'Q',
+        'Command palette': mod + ' Shift K',
+
         Search: mod + ' K',
         Today: '1',
         Inbox: '2',
@@ -1056,7 +1263,7 @@
   }
   function download(raw, name) {
     const link = document.createElement('a');
-    const calendar = name === 'reminders';
+    const calendar = name === 'reminders' || name === 'schedule';
     link.href = URL.createObjectURL(
       new Blob([raw], { type: calendar ? 'text/calendar;charset=utf-8' : 'application/json' }),
     );
@@ -1078,17 +1285,24 @@
     if (!modal.open || dialogKind !== 'settings' || changed) return;
     if (db !== originalDB || state !== originalState)
       throw new Error('Your planner changed during import. Review it before trying again.');
+    const timerKey = db.key + '.focus.v1';
+    const savedTimer = localStorage.getItem(timerKey);
     if (
       confirm(
-        'Replace this planner with ' +
+        'Replace this entire planner, including settings and activity, with ' +
           plural(incoming.tasks.length) +
           ' and ' +
           incoming.projects.length +
-          ' projects from the backup?',
+          ' projects from the backup?' +
+          (savedTimer ? ' This resets the Focus timer and discards any unlogged interval.' : ''),
       )
     ) {
       write(() => {
+        if (db !== originalDB || localStorage.getItem(timerKey) !== savedTimer)
+          throw new Error('Your planner or timer changed during import. Review it before trying again.');
         if (save(incoming, 'Backup restored')) {
+          localStorage.removeItem(timerKey);
+          rhythm.reset();
           closeDialog(true);
           go('today');
         }
@@ -1097,7 +1311,7 @@
   }
   function removeSamples() {
     if (!confirm('Remove the example tasks and unused example projects?')) return;
-    const tasks = state.tasks.filter((t) => !t.sample);
+    const tasks = M.unlinkMissing(state.tasks.filter((t) => !t.sample));
     const projects = state.projects
       .filter((p) => !p.sample || tasks.some((t) => t.projectId === p.id))
       .map((p) => ({ ...p, sample: false }));
@@ -1126,6 +1340,34 @@
     const t = state && id ? byId(id) : null;
     if (!['taskmenu', 'more', 'view'].includes(a)) pop.hidePopover();
     switch (a) {
+      case 'start-focus':
+        rhythm.focus(id).catch(report);
+        break;
+      case 'breakdown':
+        assistant.breakdown(id);
+        break;
+      case 'bulk':
+        resetBulk();
+        bulk = true;
+        render();
+        break;
+      case 'exit-bulk':
+        resetBulk();
+        render();
+        break;
+      case 'select-row':
+        if (selected.has(id)) selected.delete(id);
+        else selected.add(id);
+        render();
+        break;
+      case 'select-all': {
+        const ids = list(view)
+          .filter((item) => !filter || item.tags.includes(filter))
+          .map((item) => item.id);
+        selected = selected.size === ids.length ? new Set() : new Set(ids);
+        render();
+        break;
+      }
       case 'raw':
         download(damaged, 'recovery');
         break;
@@ -1147,6 +1389,7 @@
             localStorage.removeItem(db.key + '.linked');
             localStorage.removeItem(db.key);
           }
+          localStorage.removeItem(db.key + '.focus.v1');
           location.reload();
         }
         break;
@@ -1219,6 +1462,8 @@
         const copy = M.task({
           ...t,
           id: undefined,
+          spent: 0,
+          stage: 'todo',
           completed: '',
           nextId: '',
           sample: false,
@@ -1264,7 +1509,9 @@
             save(
               {
                 ...state,
-                tasks: state.tasks.filter((t) => (a === 'permanent' ? t.id !== id : !t.deleted)),
+                tasks: M.unlinkMissing(
+                  state.tasks.filter((t) => (a === 'permanent' ? t.id !== id : !t.deleted)),
+                ),
               },
               'Deleted permanently',
               false,
@@ -1320,6 +1567,13 @@
       case 'export':
         download(JSON.stringify(state, null, 2), 'backup');
         break;
+      case 'st-export-schedule': {
+        const calendar = DayCalendar.schedule(state);
+        if (!calendar)
+          throw new Error('Schedule one of your own tasks first. Example tasks stay out of exports.');
+        download(calendar, 'schedule');
+        break;
+      }
       case 'import':
         $('#import').click();
         break;
@@ -1331,7 +1585,9 @@
         historyStep(a === 'undo');
         break;
       default:
-        preferences?.action(el).catch(report);
+        const mod = modules[a.split('-')[0]];
+        if (mod) Promise.resolve(mod.action(el)).catch(report);
+        else preferences?.action(el).catch(report);
     }
   }
   const writes = new Set([
@@ -1385,8 +1641,10 @@
     e.preventDefault();
     closeDialog();
   });
+  main.addEventListener('submit', submitTool);
   modal.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (submitTool(e)) return;
     if (e.target.matches('[data-account-form]')) {
       preferences.submit(e.target).catch(report);
       return;
@@ -1399,13 +1657,13 @@
   });
   modal.addEventListener('input', (e) => {
     if (e.target.id === 'query') results(e.target.value);
-    if (e.target.name === 'time') updateFields('time');
+    if (dialogKind === 'editor' && e.target.name === 'time') updateFields('time');
   });
   modal.addEventListener('change', (e) => {
     if (e.target.id === 'import') {
       loadBackup(e.target.files[0]).catch(report);
       e.target.value = '';
-    } else if (['when', 'projectId', 'time', 'reminder'].includes(e.target.name))
+    } else if (dialogKind === 'editor' && ['when', 'projectId', 'time', 'reminder'].includes(e.target.name))
       updateFields(e.target.name);
   });
   function cycle(e, buttons) {
@@ -1430,7 +1688,12 @@
       }
       return;
     }
-    if (mod && key === 'k' && !['editor', 'project-form'].includes(dialogKind)) {
+    if (mod && key === 'k' && e.shiftKey && !modal.open) {
+      e.preventDefault();
+      studio.commands();
+      return;
+    }
+    if (mod && key === 'k' && (!modal.open || dialogKind === 'search')) {
       e.preventDefault();
       search();
       return;
@@ -1460,6 +1723,16 @@
         e.preventDefault();
         write(() => historyStep(key === 'z' && !e.shiftKey));
       }
+      return;
+    }
+    if (key === 'escape' && bulk) {
+      resetBulk();
+      render();
+      return;
+    }
+    if (key === 'q') {
+      e.preventDefault();
+      studio.capture();
       return;
     }
     if (key === 'n') {

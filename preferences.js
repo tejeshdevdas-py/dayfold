@@ -133,7 +133,7 @@
           const count = s.hasLocal ? s.localCount : DayCloud.personal(reviewedGuest).tasks.length;
           main = area(
             'Start syncing?',
-            `Copy ${count} ${count === 1 ? 'task' : 'tasks'} and your projects to this account. ${s.hasLocal ? 'This uses the previous copy for this account.' : 'Sample data stays local.'} When you sign out, you’ll return to your original local planner.`,
+            `Copy ${count} ${count === 1 ? 'task' : 'tasks'} to this account with projects, attachments, settings, templates, goals, habits and focus history. ${s.hasLocal ? 'This uses the previous copy for this account.' : 'Sample tasks stay local.'} Signing out restores your original local planner.`,
             btn('use-local', 'Start sync', 'upload', 'primary') + pending,
           );
         }
@@ -336,6 +336,13 @@
             break;
           case 'signout': {
             const info = account();
+            if (
+              cloud.focusRunning() &&
+              !confirm(
+                'A timer is running. Pause it in Focus to save your time, or sign out and discard the current interval. Sign out now?',
+              )
+            )
+              return;
             if (
               ((info.active && info.status.state !== 'synced') ||
                 info.status.hasPending ||
