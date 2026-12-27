@@ -3,6 +3,41 @@
   'use strict';
 
   const guestKey = 'dayfold.v1';
+  // Only omit fields whose missing value has identical semantics in model.js.
+  // Small planners retain the original portable JSON representation.
+  const defaults = {
+    notes:'',projectId:'',when:'inbox',evening:false,time:'',reminder:null,timeZone:'',
+    deadline:'',repeat:'none',cycle:null,completed:'',deleted:'',sample:false,nextId:'',
+    monthDay:0,priority:'auto',stage:'todo',quadrant:'',estimate:0,spent:0
+  };
+  const emptyArrays = new Set(['checklist','tags','depends','files']);
+  function compact(plan) {
+    if(!Array.isArray(plan?.tasks)||plan.tasks.length<3000)return plan;
+    return {...plan,tasks:plan.tasks.map(t=>{
+      const row={};
+      for(const field of Object.keys(t)){
+        if((Object.hasOwn(defaults,field)&&t[field]===defaults[field])||
+          (emptyArrays.has(field)&&Array.isArray(t[field])&&!t[field].length))continue;
+        row[field]=t[field];
+      }
+      return row;
+    })};
+  }
+  const packed='DF4:';
+  function serialize(state){
+    const raw=JSON.stringify(compact(state));
+    if(raw.length<1500000||!globalThis.DayPack)return raw;
+    const compressed=packed+DayPack.compressToUTF16(raw);
+    return compressed.length<raw.length?compressed:raw;
+  }
+  function parse(raw){
+    if(raw.startsWith(packed)){
+      const value=globalThis.DayPack?.decompressFromUTF16(raw.slice(packed.length));
+      if(!value)throw new Error('Could not decompress the planner.');
+      return JSON.parse(value);
+    }
+    return JSON.parse(raw);
+  }
 
   function failure(code, message, cause) {
     return Object.assign(new Error(message, { cause }), { code });
@@ -29,7 +64,7 @@
         return null;
       }
       try {
-        const state = validate(JSON.parse(raw));
+        const state = validate(parse(raw));
         snapshot = raw;
         return state;
       } catch (cause) {
@@ -48,7 +83,7 @@
       let clean, raw;
       try {
         clean = validate(state);
-        raw = JSON.stringify(clean);
+        raw = serialize(clean);
       } catch (cause) {
         throw failure('invalid', cause?.message || 'Check the planner data and try again.', cause);
       }
@@ -65,8 +100,12 @@
         }
         throw failure('unavailable', 'Allow site storage to save your changes.', cause);
       }
+      const recovery=damaged!==undefined;
       snapshot = raw;
       damaged = undefined;
+      if (typeof expected==='string' && expected!==raw && !recovery && globalThis.DayHistory) {
+        DayHistory.record(key,expected);
+      }
       return clean;
     }
 
@@ -90,6 +129,6 @@
     return { key, load, save: (state) => write(state, snapshot), recover, watch };
   }
 
-  globalThis.DayStore = { create };
+  globalThis.DayStore = { create, parse, compact, serialize };
   if (typeof module !== 'undefined') module.exports = globalThis.DayStore;
 })();

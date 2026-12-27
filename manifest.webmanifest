@@ -10,6 +10,7 @@
   "theme_color": "#ffffff",
   "categories": ["productivity"],
   "shortcuts": [
+    { "name": "Today widget", "url": "./#widget", "icons": [{ "src": "./icon-192.png", "sizes": "192x192" }] },
     { "name": "Quick capture", "url": "./#capture", "icons": [{ "src": "./icon-192.png", "sizes": "192x192" }] }
   ],
   "icons": [

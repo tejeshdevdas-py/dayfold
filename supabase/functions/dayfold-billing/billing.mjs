@@ -1,0 +1,262 @@
+// The only browser inputs are a verified session and a choice of action.
+// Stripe customer IDs, prices, return URLs and access decisions stay server-side.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { Buffer } from "node:buffer";
+
+const stripeVersion = "2026-12-16.endive";
+const customerPattern = /^cus_[A-Za-z0-9]{1,128}$/;
+const relevant = new Set([
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "customer.subscription.paused",
+  "customer.subscription.resumed",
+  "invoice.paid",
+  "invoice.payment_failed",
+]);
+
+async function body(req, limit) {
+  const reader = req.body?.getReader();
+  if (!reader) throw new Error();
+  const chunks = [];
+  let length = 0;
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) return Buffer.concat(chunks);
+    length += chunk.value.length;
+    if (length > limit) {
+      await reader.cancel();
+      throw new Error();
+    }
+    chunks.push(chunk.value);
+  }
+}
+
+function signedEvent(raw, signature, secret) {
+  const fields = signature.split(",").map((part) => part.trim());
+  const timestamp = fields.find((part) => /^t=\d{10}$/.test(part))?.slice(2);
+  if (!timestamp || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return null;
+  const expected = createHmac("sha256", secret).update(timestamp + ".").update(raw).digest();
+  const verified = fields.some((part) =>
+    /^v1=[a-f0-9]{64}$/.test(part) && timingSafeEqual(expected, Buffer.from(part.slice(3), "hex"))
+  );
+  return verified ? JSON.parse(raw.toString("utf8")) : null;
+}
+
+function offer(price, config) {
+  return price?.id === config.price && price.livemode === config.live &&
+    price.currency === "usd" && price.unit_amount === 499 && price.billing_scheme === "per_unit" &&
+    price.recurring?.interval === "month" && price.recurring.interval_count === 1 &&
+    price.recurring.usage_type === "licensed" && !price.transform_quantity && !price.custom_unit_amount;
+}
+
+function services(env, send, config) {
+  const base = env("SUPABASE_URL");
+  if (!/^https:\/\/[a-z0-9]+\.supabase\.co$/.test(base)) throw new Error();
+  async function request(url, headers, data) {
+    const res = await send(url, {
+      method: data ? "POST" : "GET",
+      headers,
+      body: data,
+      signal: AbortSignal.timeout(8000),
+      redirect: "error",
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new Error();
+    }
+    return await res.json();
+  }
+  async function auth(bearer) {
+    const key = JSON.parse(env("SUPABASE_PUBLISHABLE_KEYS") || "{}").default || env("SUPABASE_ANON_KEY");
+    if (!key || !/^Bearer [A-Za-z0-9_.-]+$/.test(bearer || "")) return null;
+    const user = await request(base + "/auth/v1/user", { apikey: key, authorization: bearer });
+    return !user.is_anonymous && user.email_confirmed_at &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(user.id)
+      ? user.id
+      : null;
+  }
+  function rpc(name, data) {
+    const key = JSON.parse(env("SUPABASE_SECRET_KEYS") || "{}").default ||
+      env("SUPABASE_SERVICE_ROLE_KEY");
+    if (!key) throw new Error();
+    const headers = { apikey: key, "content-type": "application/json" };
+    if (!key.startsWith("sb_secret_")) headers.authorization = "Bearer " + key;
+    return request(base + "/rest/v1/rpc/dayfold_billing_" + name, headers, JSON.stringify(data));
+  }
+  function stripe(path, data, idempotency) {
+    const headers = { authorization: "Bearer " + config.key, "Stripe-Version": stripeVersion };
+    if (idempotency) headers["Idempotency-Key"] = idempotency;
+    if (data) headers["content-type"] = "application/x-www-form-urlencoded";
+    return request("https://api.stripe.com/v1/" + path, headers, data && new URLSearchParams(data));
+  }
+  return { auth, rpc, stripe };
+}
+
+// Re-fetch instead of trusting the order or payload of webhook deliveries.
+// This also catches prior subscriptions before offering anyone a second trial.
+async function subscriptions(api, customer, config) {
+  if (!customerPattern.test(customer)) throw new Error();
+  const list = await api.stripe(
+    "subscriptions?customer=" + customer + "&status=all&limit=100&expand%5B%5D=data.latest_invoice",
+  );
+  if (list.has_more || !Array.isArray(list.data)) throw new Error();
+  const records = list.data.filter((s) =>
+    s.customer === customer && s.livemode === config.live &&
+    s.items?.data?.some((i) => i.price?.id === config.price)
+  );
+  const ongoing = records.filter((s) => !["canceled", "incomplete_expired"].includes(s.status));
+  const sub = ongoing.find((s) => ["active", "trialing"].includes(s.status)) || ongoing[0] || records[0];
+  const item = sub?.items.data[0];
+  const eligible = sub && sub.items.data.length === 1 && item.quantity === 1 &&
+    offer(item.price, config) && !sub.pause_collection;
+  let state = sub?.status || "none";
+  if (["active", "trialing"].includes(state) && !eligible) state = "paused";
+  if (state === "active" && sub.latest_invoice?.status !== "paid") state = "past_due";
+  let expires = null;
+  if (state === "active" || state === "trialing") {
+    let end = state === "trialing" ? sub.trial_end : item.current_period_end;
+    if (sub.cancel_at) end = Math.min(end, sub.cancel_at);
+    if (!Number.isSafeInteger(end) || end <= 0) throw new Error();
+    expires = new Date(end * 1000).toISOString();
+  }
+  return {
+    ongoing: ongoing.length > 0,
+    snapshot: {
+      new_state: state,
+      expires,
+      canceling: !!(sub?.cancel_at_period_end || sub?.cancel_at),
+      used_trial: list.data.some((s) => s.status !== "incomplete_expired"),
+    },
+  };
+}
+
+async function reconcile(api, customer, config) {
+  for (let i = 0; i < 3; i++) {
+    const account = await api.rpc("account", { lookup_customer: customer });
+    if (!account) return; // Other Stripe products use this account too.
+    const { snapshot } = await subscriptions(api, customer, config);
+    if (
+      await api.rpc("state", {
+        customer_key: customer,
+        expected_revision: account.revision,
+        ...snapshot,
+      })
+    ) return;
+  }
+  throw new Error();
+}
+
+async function checkout(api, user, config) {
+  let account = await api.rpc("account", { user_key: user });
+  if (account.premium) return null;
+  if (!account.customer) {
+    const customer = await api.stripe("customers", {}, "dayfold-customer-" + account.seed);
+    if (!customerPattern.test(customer.id) || customer.livemode !== config.live) throw new Error();
+    account = await api.rpc("account", { user_key: user, link_customer: customer.id });
+  }
+  const { customer, seed } = account;
+  if (!customerPattern.test(customer)) throw new Error();
+  // Concurrent clicks use the same idempotency key. Resume open sessions, and
+  // start a new one only when the previous session is complete or expired.
+  const sessions = await api.stripe("checkout/sessions?customer=" + customer + "&limit=1");
+  const last = sessions.data[0];
+  const { ongoing, snapshot } = await subscriptions(api, customer, config);
+  if (ongoing) return null;
+  if (last?.status === "open") {
+    if (last.client_reference_id !== seed || last.mode !== "subscription") throw new Error();
+    return last.url;
+  }
+  const params = {
+    mode: "subscription",
+    customer,
+    client_reference_id: seed,
+    currency: "usd",
+    "line_items[0][price]": config.price,
+    "line_items[0][quantity]": "1",
+    payment_method_collection: "always",
+    "adaptive_pricing[enabled]": "false",
+    success_url: config.site,
+    cancel_url: config.site,
+  };
+  if (!account.trialUsed && !snapshot.used_trial) params["subscription_data[trial_period_days]"] = "14";
+  const result = await api.stripe(
+    "checkout/sessions",
+    params,
+    "dayfold-checkout-" + seed + "-" + (last?.id || "first"),
+  );
+  return result.url;
+}
+
+export async function run(req, env, send = fetch) {
+  const headers = { "cache-control": "no-store", vary: "Origin" };
+  const reply = (value, status = 200) => Response.json(value, { status, headers });
+  const fail = (status) => reply({ error: "Billing request unavailable" }, status);
+  try {
+    const site = env("DAYFOLD_SITE_URL");
+    const key = env("DAYFOLD_STRIPE_KEY");
+    const secret = env("DAYFOLD_STRIPE_WEBHOOK_SECRET");
+    const price = env("DAYFOLD_STRIPE_PRICE");
+    const signature = req.headers.get("stripe-signature");
+    if (!signature) {
+      const url = new URL(site);
+      if (
+        url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
+        req.headers.get("origin") !== url.origin
+      ) return fail(403);
+      headers["access-control-allow-origin"] = url.origin;
+      headers["access-control-allow-headers"] = "authorization, apikey, content-type, x-client-info";
+      headers["access-control-allow-methods"] = "POST, OPTIONS";
+      if (req.method === "OPTIONS") return new Response(null, { status: 204, headers });
+    }
+    if (req.method !== "POST") return fail(405);
+    const enabled = /^(sk|rk)_(live|test)_[a-zA-Z0-9]+$/.test(key) &&
+      /^whsec_[A-Za-z0-9]+$/.test(secret) && /^price_[A-Za-z0-9]+$/.test(price);
+    const config = { site, key, price, live: key?.includes("_live_") };
+    const api = services(env, send, config);
+    if (signature) {
+      if (!enabled) return fail(503);
+      let event;
+      try {
+        event = signedEvent(await body(req, 1048576), signature, secret);
+      } catch {
+        return fail(400);
+      }
+      if (!event || event.livemode !== config.live || event.account) return fail(400);
+      const customer = event.data?.object?.customer;
+      if (relevant.has(event.type) && customerPattern.test(customer)) {
+        await reconcile(api, customer, config);
+      }
+      return reply({ received: true });
+    }
+    const user = await api.auth(req.headers.get("authorization")).catch(() => null);
+    if (!user) return fail(401);
+    let action;
+    try {
+      action = JSON.parse((await body(req, 1024)).toString("utf8")).action;
+    } catch {
+      return fail(400);
+    }
+    if (!["status", "portal", "checkout"].includes(action)) return fail(400);
+    if (!enabled) return action === "status" ? reply({ enabled: false }) : fail(503);
+    let url;
+    if (action === "portal") {
+      const { customer } = await api.rpc("account", { user_key: user });
+      if (!customerPattern.test(customer)) return fail(409);
+      url = (await api.stripe("billing_portal/sessions", { customer, return_url: site })).url;
+    } else {
+      const item = await api.stripe("prices/" + price);
+      const available = !!item.active && offer(item, config);
+      if (action === "status") return reply({ enabled: available, portal: true });
+      if (!available) return fail(503);
+      url = await checkout(api, user, config);
+      if (!url) return fail(409);
+    }
+    const origin = action === "portal" ? "https://billing.stripe.com" : "https://checkout.stripe.com";
+    if (new URL(url).origin !== origin) return fail(502);
+    return reply({ url });
+  } catch {
+    // Never echo OAuth tokens, financial records, Stripe URLs or raw failures.
+    return fail(503);
+  }
+}

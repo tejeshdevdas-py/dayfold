@@ -1,0 +1,121 @@
+.sc-box,
+.sc-actionbar {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: var(--wash);
+}
+.sc-box .st-grid {
+  align-items: end;
+}
+.sc-inline,
+#sc-days div,
+.sc-actionbar,
+#sc-openings {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.sc-inline,
+.sc-voice,
+#sc-days {
+  margin: 12px 0;
+}
+.sc-inline {
+  flex-wrap: nowrap;
+  color: var(--body);
+}
+.sc-inline input {
+  flex: 0 0 auto;
+}
+#sc-days div {
+  gap: 4px;
+  margin-top: 6px;
+}
+#sc-days label {
+  position: relative;
+  flex: 1 0 34px;
+}
+#sc-days input {
+  opacity: 0;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+}
+#sc-days span {
+  justify-content: center;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  color: var(--body);
+  font-size: 12px;
+  padding: 8px 0;
+  background: var(--surface);
+}
+#sc-days input:checked + span {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: white;
+}
+#sc-days input:focus-visible + span {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+#sc-unit {
+  display: inline;
+}
+#sc-openings p,
+.sc-actionbar small {
+  width: 100%;
+}
+#sc-openings button,
+.sc-actionbar button {
+  flex: auto;
+  font-size: 13px;
+}
+#sc-conflict,
+.sc-actionbar small,
+#sc-voice-status,
+#sc-location-status {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--body);
+}
+#sc-conflict {
+  margin: 10px 0;
+  border-inline-start: 3px solid #e39633;
+  padding-inline-start: 9px;
+}
+.sc-voice summary {
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}
+.sc-voice .secondary {
+  margin: 10px 8px 0 0;
+}
+.sc-place .link {
+  margin-right: 10px;
+}
+.sc-place fieldset {
+  margin-top: 8px;
+}
+.sc-place .st-grid + label {
+  margin-top: 12px;
+}
+.sc-devices .menu-item {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.sc-devices .st-tip {
+  margin-bottom: 12px;
+}
+.sc-actionbar button:focus {
+  outline: 2px solid var(--blue);
+}

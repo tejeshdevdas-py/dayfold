@@ -4,7 +4,13 @@
   const M = globalThis.DayModel;
   const labels = { auto: 'Automatic', high: 'High', normal: 'Normal', low: 'Low' };
   const stageLabels = { todo: 'To do', doing: 'In progress', waiting: 'Waiting' };
-  const areas = { '': 'Automatic', do: 'Do first', plan: 'Schedule', delegate: 'Delegate', defer: 'Defer' };
+  const areas = {
+    '': 'Automatic',
+    do: 'Do first',
+    plan: 'Schedule',
+    delegate: 'Delegate',
+    defer: 'Defer',
+  };
   function markdown(raw, escape) {
     // Emit a small set of known elements. Never interpret raw HTML or remote images.
     const text = (line) => {
@@ -115,6 +121,7 @@
         time: t.time || '',
         evening: !!t.evening,
         repeat: t.repeat || 'none',
+        cycle: t.cycle ? { ...t.cycle, until: shift(t.cycle.until) } : null,
       });
     });
     return { project, tasks };
@@ -134,7 +141,8 @@
       }
       return key;
     }
-    if (!source.length || source.length > 1000) throw new Error('Choose a project with 1 to 1,000 tasks.');
+    if (!source.length || source.length > 1000)
+      throw new Error('Choose a project with 1 to 1,000 tasks.');
     const first = source
       .flatMap((t) => [t.when, t.deadline])
       .filter(M.isDate)
@@ -158,6 +166,7 @@
         time: t.time,
         evening: t.evening,
         repeat: t.repeat,
+        cycle: t.cycle ? { ...t.cycle, until: offset(t.cycle.until) } : null,
       })),
     };
   }
@@ -266,7 +275,9 @@
         .filter(
           (r) =>
             typeof r.name === 'string' &&
-            ['tag', 'project', 'query', 'rank', 'period', 'stage'].every((k) => typeof r[k] === 'string'),
+            ['tag', 'project', 'query', 'rank', 'period', 'stage'].every(
+              (k) => typeof r[k] === 'string',
+            ),
         )
         .sort((a, b) => a.name.localeCompare(b.name));
     function matches(id) {
@@ -353,7 +364,8 @@
         'st-capture',
         'Quick capture',
         `<label>What needs doing?<input type="text" name="line" maxlength="500" required placeholder="Call John tomorrow at 5pm"></label>
-    <div id="st-parsed" aria-live="polite"></div>${info('Add a date, time, #tag, !high or ~30m. Use Review for notes and other options.')}`,
+    ${api.scheduling.voice()}
+    <div id="st-parsed" aria-live="polite"></div>${info('Try “Review every other Monday at 9am”, #tag, !high or ~30m. Use Review for notes and other options.')}`,
         'Add task',
         '[name=line]',
         mini('review', 'Review', '', 'link'),
@@ -377,10 +389,10 @@
       try {
         const t = parsed();
         const specs = [
-          api.labels[t.when] || t.when,
+          DayLanguage.t(api.labels[t.when] || t.when),
           t.time,
           t.deadline && 'Due ' + t.deadline,
-          t.repeat !== 'none' && t.repeat,
+          t.repeat !== 'none' && DayAssistant.repeatLabel(t),
           t.estimate && t.estimate + ' min',
           t.priority !== 'auto' && t.priority,
           t.evening && 'Evening',
@@ -409,7 +421,7 @@
         t.when,
         t.time,
         t.deadline && 'due ' + t.deadline,
-        t.repeat,
+        t.repeat && DayAssistant.repeatLabel(t),
         t.estimate && t.estimate + ' min',
         t.priority,
         ...(t.tags || []).map((x) => '#' + x),
@@ -425,11 +437,13 @@
       f.title.value = t.title;
       if (t.when) {
         f.day.value = t.when;
-        f.when.value = t.when === date() ? 'today' : t.when === M.addDays(date(), 1) ? 'tomorrow' : 'date';
+        f.when.value =
+          t.when === date() ? 'today' : t.when === M.addDays(date(), 1) ? 'tomorrow' : 'date';
         f.evening.checked = !!t.evening;
       }
       for (const key of ['priority', 'time', 'estimate', 'repeat', 'deadline'])
         if (t[key] != null) f.namedItem(key).value = String(t[key]);
+      if (t.repeat) api.scheduling.applyCycle(t);
       if (t.tags)
         f.tags.value = [
           ...new Set([
@@ -457,6 +471,7 @@
     function commandResults(value) {
       const list = [
         ['Quick capture', 'bolt', 'st-capture', 'Q'],
+        ['Location reminders', 'bell', 'sc-devices'],
         ['New task', 'plus', 'new', 'N'],
         ['Search tasks', 'search', 'search', 'Ctrl K'],
         ...Object.keys(api.labels).map((key) => [
@@ -471,16 +486,31 @@
         ['Customize Dayfold', 'gear', 'st-appearance'],
         ['Settings and backups', 'gear', 'settings'],
         ['Keyboard shortcuts', 'help', 'help', '?'],
-        ...state().projects.map((p) => [p.name, 'project', 'go', 'Project', { view: 'project:' + p.id }]),
+        ...state().projects.map((p) => [
+          p.name,
+          'project',
+          'go',
+          'Project',
+          { view: 'project:' + p.id },
+        ]),
         ...smartLists().map((r) => [r.name, 'sliders', 'go', 'Smart list', { view: 'smart:' + r.id }]),
       ];
-      commandSet = list.filter((row) => row[0].toLowerCase().includes(value.trim().toLowerCase()));
+      const query = value.trim().toLocaleLowerCase();
+      commandSet = list.flatMap((row) => {
+        const label = row[4]?.view?.includes(':') ? row[0] : DayLanguage.t(row[0]);
+        return [label, row[0]].some((text) => text.toLocaleLowerCase().includes(query))
+          ? [[label, ...row.slice(1)]]
+          : [];
+      });
       $('#st-results').innerHTML =
         commandSet
           .map(([label, art, action, key], i) =>
             mini(
               'execute',
-              '<span class="truncate">' + h(label) + '</span>' + (key ? '<kbd>' + h(key) + '</kbd>' : ''),
+              '<span class="truncate">' +
+                h(label) +
+                '</span>' +
+                (key ? '<kbd>' + h(key) + '</kbd>' : ''),
               art,
               'menu-item',
               'data-index="' + i + '"',
@@ -562,7 +592,9 @@
      <div id="st-deps"></div>
     </fieldset></details>`;
     }
-    const beforeRow = (t) => `<div class="st-before"><input type="hidden" name="depends" value="${h(t.id)}">
+    const beforeRow = (
+      t,
+    ) => `<div class="st-before"><input type="hidden" name="depends" value="${h(t.id)}">
       ${icon(t.completed ? 'done' : 'chain', 16)}<span class="truncate">${h(t.title)}${t.deleted ? ' (in Trash)' : ''}</span>
       ${ib('st-unlink', 'Remove prerequisite ' + t.title, 'close')}</div>`;
     function findDeps() {

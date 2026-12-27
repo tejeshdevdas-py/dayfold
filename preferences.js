@@ -63,8 +63,8 @@
     function premiumDialog() {
       const info = account();
       const details = info.configured
-        ? 'Sign in to check access. Your project administrator grants Premium to individual accounts.'
-        : 'Connect a Dayfold project and sign in. The project administrator can then grant your account Premium access.';
+        ? 'Sign in to check access. Where billing is available, new subscribers get 14 days free, then pay US$4.99 monthly until canceled.'
+        : 'Connect a Dayfold project and sign in to check access. Your project administrator can grant Premium.';
       openDialog(
         'settings premium',
         'Dayfold Premium',
@@ -113,7 +113,7 @@
       if (s.state === 'locked') {
         main = area(
           'Premium locked',
-          'Ask your project administrator to enable Premium for this email, then check access again. Cloud sync and background alerts are paused.' +
+          'Review your plan or ask the project administrator for access. Cloud sync and background alerts are paused.' +
             (info.active
               ? ' Keep editing on this device. Export a local backup before signing out.'
               : ' Your local planner stays on this device.'),
@@ -152,7 +152,8 @@
         main = area(label(info), h(detail || 'Connecting…'), s.state === 'syncing' ? '' : controls);
       }
       return `<section class="identity"><h3>${h(info.email)}</h3><p>${h(new URL(info.host).hostname)}</p></section>
-       <section>${main}</section><div class="footer">${close}<span class="space"></span>${btn('signout', 'Sign out', '', 'secondary danger')}</div>`;
+       <section>${main}</section><section>${btn('membership', 'Plan & billing', 'lock')}</section>
+       <div class="footer">${close}<span class="space"></span>${btn('signout', 'Sign out', '', 'secondary danger')}</div>`;
     }
     function accountDialog(setup = false) {
       const info = account();
@@ -180,6 +181,7 @@
        <label>Publishable key<input required name="publishableKey" placeholder="sb_publishable_…" spellcheck="false" autocomplete="off"></label>
        <label>Public Web Push key (optional)<input name="vapidKey" placeholder="For background reminders" spellcheck="false" autocomplete="off"></label>
        <label class="inline-choice"><input type="checkbox" name="google"> Google sign-in is configured</label>
+       <label class="inline-choice"><input type="checkbox" name="apple"> Apple sign-in is configured</label>
        ${!info.configured && info.hasDefault ? btn('disconnect', 'Use hosted Dayfold', '', 'link full') : ''}
        <div class="footer">${btn(info.configured ? 'connect' : 'settings', 'Back', 'back', 'link')}<span class="space"></span><button type="submit" class="primary">Continue</button></div></form>`,
           '[name=url]',
@@ -208,14 +210,17 @@
         openDialog(
           'settings account',
           'Sign in to Dayfold',
-          `<p>${info.managed && DayfoldConfig.teamOnly
-            ? 'Hosted sign-in is limited to the Dayfold project team. Other users can connect their own Supabase project below.'
-            : 'A new email creates a free account. Your project administrator grants Premium access.'}</p>
+          `<p>${
+            info.managed && DayfoldConfig.teamOnly
+              ? 'Hosted email sign-in is limited to the Dayfold project team. You can also connect your own Supabase project below.'
+              : 'A new email creates a free account. Signing in does not start a subscription.'
+          }</p>
        <p>Supabase project · ${h(new URL(info.host).hostname)}</p>
        <form data-account-form="login"><label>Email address<input name="email" type="email" required autocomplete="email" placeholder="name@example.com"></label>
        <button type="submit" class="primary full">Send sign-in email</button>
        ${info.managed && DayfoldConfig.teamOnly ? '' : btn('enter-code', 'I have a code', '', 'link full')}
        ${info.google ? btn('google-login', 'Continue with Google', '', 'secondary full') : ''}
+       ${info.apple ? btn('apple-login', 'Continue with Apple', '', 'secondary full') : ''}
        </form><div class="footer">${btn('settings', 'Settings', 'back', 'link')}<span class="space"></span>${switchProject}</div>`,
           '[name=email]',
         );
@@ -256,7 +261,13 @@
       await ensureSingle(async () => {
         switch (form.dataset.accountForm) {
           case 'configure':
-            if (cloud.configure({ ...Object.fromEntries(data), google: data.has('google') }))
+            if (
+              cloud.configure({
+                ...Object.fromEntries(data),
+                google: data.has('google'),
+                apple: data.has('apple'),
+              })
+            )
               accountDialog();
             break;
           case 'login': {
@@ -320,7 +331,8 @@
       await ensureSingle(async () => {
         switch (name) {
           case 'google-login':
-            await cloud.signIn('', '', true);
+          case 'apple-login':
+            await cloud.signIn('', '', name === 'apple-login' ? 'apple' : 'google');
             break;
           case 'use-local':
           case 'use-remote': {

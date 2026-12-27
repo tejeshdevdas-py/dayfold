@@ -1,0 +1,13 @@
+.v4 .v4-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.v4 .v4-row p{margin:2px 0 0;font-size:12px}
+.v4 .v4-row strong{font-weight:600}
+.v4 .v4-list{padding-left:20px;line-height:1.75;overflow-wrap:anywhere}
+.v4 form label:not(.inline-choice),.settings .day-language{display:grid;gap:6px;margin:12px 0;font-weight:550}
+.v4 input[type=password],.settings select[data-day-language]{display:block;width:100%;padding:10px 12px;border:1px solid var(--rule);border-radius:8px;background:var(--side);color:var(--ink);font-weight:400}
+.v4-today{display:grid;gap:6px}
+.v4-today button.secondary{justify-content:flex-start;text-align:left;overflow-wrap:anywhere;white-space:normal;height:auto;min-height:40px;padding:10px}
+.v4 .footer{flex-wrap:wrap}
+.v4 .actions{flex-wrap:wrap}
+.v4 .inline-choice{display:flex;align-items:center;gap:8px;margin-top:12px}
+.v4 .inline-choice input{width:18px;height:18px}
+@media (max-width:440px){.v4 .v4-row{flex-wrap:wrap}}

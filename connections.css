@@ -1,0 +1,124 @@
+dialog.connections {
+  width: min(610px, calc(100% - 24px));
+  background: var(--surface);
+  color: var(--ink);
+}
+.cn-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  overflow-wrap: anywhere;
+}
+.cn-body h3 {
+  margin: 8px 0 0;
+  font-size: 15px;
+}
+.cn-body p,
+.cn-body small {
+  display: block;
+  margin: 0;
+  color: var(--body);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.cn-body small {
+  margin-top: 3px;
+}
+.cn-body code,
+.cn-body .cn-status {
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  padding: 11px 13px;
+  background: var(--wash);
+  user-select: text;
+}
+.cn-body .cn-status:empty {
+  display: none;
+}
+.cn-row,
+.cn-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.cn-row {
+  gap: 12px;
+  justify-content: space-between;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--rule);
+}
+.cn-row > :first-child {
+  flex: 1 1 215px;
+  min-width: 0;
+}
+.cn-body form,
+.cn-body label {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.cn-body form {
+  gap: 15px;
+}
+.cn-body label {
+  font-size: 13px;
+  font-weight: 550;
+}
+.cn-body :is(input, select) {
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 9px;
+  padding: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  font-size: 15px;
+  font-weight: 400;
+}
+.cn-body > button,
+.cn-body form button {
+  justify-self: start;
+}
+.cn-body .primary,
+.cn-body .secondary {
+  min-height: 38px;
+}
+.cn-body .danger {
+  color: #be4141;
+}
+.cn-auth {
+  margin: 0;
+  background: #f3f6fb;
+  color: #1b263b;
+  font:
+    16px/1.5 system-ui,
+    sans-serif;
+}
+.cn-auth main {
+  max-width: 390px;
+  margin: 12vh auto;
+  padding: 32px;
+}
+.cn-auth h1 {
+  font-size: 24px;
+}
+.cn-auth button {
+  border: 0;
+  border-radius: 10px;
+  background: #245cda;
+  color: white;
+  font: inherit;
+  font-weight: 600;
+  padding: 11px 16px;
+  cursor: pointer;
+}
+@media (max-width: 520px) {
+  .cn-body :is(input, select) {
+    font-size: 16px;
+  }
+  .cn-body button {
+    min-height: 42px;
+  }
+}

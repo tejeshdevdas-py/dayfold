@@ -9,7 +9,10 @@
 
   async function notify(item) {
     if (!reminders.valid(item) || self.Notification?.permission !== 'granted') return;
-    if (!(await self.registration.pushManager.getSubscription())) return;
+    const subscription = await self.registration.pushManager.getSubscription();
+    if (!subscription) return;
+    const source = await reminders.pushSource(subscription.endpoint);
+    item = { id: item.id, title: item.title, at: item.at, source };
 
     // Every userVisibleOnly push must show a notification, including a retry
     // or a push racing an open tab. The same tag replaces the existing alert.
@@ -23,6 +26,7 @@
           ? 'A reminder arrived late. Check your planner for updates.'
           : 'Check your planner and device clock for the reminder time.';
       delete options.timestamp;
+      delete options.actions;
       await self.registration.showNotification('Dayfold reminder', options);
       return;
     }
@@ -41,7 +45,7 @@
     event.waitUntil(notify(item));
   });
 
-  async function open(id) {
+  async function open(id, target) {
     const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const client = windows.find((windowClient) => {
       const url = new URL(windowClient.url);
@@ -51,18 +55,22 @@
     if (client) {
       try {
         await client.focus();
-        client.postMessage({ type: 'dayfold:task', id });
+        client.postMessage({ type: 'dayfold:task', id, ...target });
         return;
       } catch {
         // The tab may have closed while its focus request was in flight.
       }
     }
-    await self.clients.openWindow(new URL('#task=' + id, scope).href);
+    const hash = target
+      ? '#remind=' + [id, target.source, target.at, target.kind, target.action].join('.')
+      : '#task=' + id;
+    await self.clients.openWindow(new URL(hash, scope).href);
   }
 
   self.addEventListener('notificationclick', (event) => {
-    const id = event.notification.data?.id;
+    const data = event.notification.data;
+    const target = reminders.route(data, event.action);
     event.notification.close();
-    if (reminders.validId(id)) event.waitUntil(open(id));
+    if (reminders.validId(data?.id) && (!data.source || target)) event.waitUntil(open(data.id, target));
   });
 })();

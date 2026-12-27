@@ -400,3 +400,35 @@ test('notification clicks open the scoped planner or focus an existing planner t
   await click(timed.id);
   assert.deepEqual(opened.slice(1), ['focused', 'dayfold:task', timed.id]);
 });
+
+test('worker routes native actions with an opaque subscription ID and limits visible buttons', async () => {
+  const { env, opened, shown, dispatch } = runtime(true);
+  const endpoint = 'https://example.test/secret-endpoint';
+  env.TextEncoder = TextEncoder;
+  env.crypto = globalThis.crypto;
+  env.Notification.maxActions = 2;
+  env.registration.pushManager.getSubscription = async () => ({ endpoint });
+  await dispatch('push', { data: { json: () => ({ id: timed.id, title: timed.title, at }) } });
+  const { options } = shown[0];
+  assert.equal(options.actions.length, 2);
+  assert.equal(JSON.stringify(options).includes('secret-endpoint'), false);
+  const click = (action) =>
+    dispatch('notificationclick', { action, notification: { data: options.data, close() {} } });
+  await click('snooze');
+  const source = await reminders.pushSource(endpoint);
+  assert.deepEqual(reminders.fromHash(new URL(opened[0]).hash), {
+    id: timed.id,
+    at,
+    source,
+    kind: 'time',
+    action: 'snooze',
+  });
+  await click('delete');
+  assert.equal(opened.length, 1);
+  env.clients.matchAll = async () => [
+    { url: scope, focus: () => {}, postMessage: (data) => opened.push(data) },
+  ];
+  await click('complete');
+  assert.equal(opened[1].source, source);
+  assert.equal(opened[1].action, 'complete');
+});

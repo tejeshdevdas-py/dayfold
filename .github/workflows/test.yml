@@ -19,11 +19,13 @@ jobs:
       - run: npm run build:auth && git diff --exit-code -- vendor/
       - run: npm test
       - run: npm run test:database
+      - run: npm run test:scale
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:accessibility
       - run: npm run test:browser
       - run: npm run test:cloud
       - run: npm run test:alerts
+      - run: npm run test:v4
       - run: npm run test:studio
       - run: npm run test:endurance
       - run: BROWSER=firefox npm run test:browser
@@ -42,5 +44,5 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - run: deno check --config supabase/deno.json supabase/functions/dayfold-reminders/index.ts supabase/setup.ts
+      - run: deno check --config supabase/deno.json supabase/functions/dayfold-reminders/index.ts supabase/functions/dayfold-billing/index.ts supabase/setup.ts
       - run: deno test --config supabase/deno.json --allow-env supabase/tests/worker_test.ts

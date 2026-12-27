@@ -83,7 +83,7 @@ test('Dayfold workspace in ' + name, { timeout: 100000 }, async (t) => {
   await t.test('dependencies block completion and can be satisfied', async () => {
     await add('Create the agenda');
     await edit('Call Nina');
-    await click('.st-details summary');
+    await page.locator('.st-details summary').filter({ hasText: 'prerequisites' }).click();
     await l('#st-find-dep').fill('Create the agenda');
     await click('#st-deps [data-action=st-link]');
     await submit();

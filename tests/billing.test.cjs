@@ -1,0 +1,231 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
+const edge = import('../supabase/functions/dayfold-billing/billing.mjs');
+const id = '7ceab0fe-1c14-4a2d-a5a2-0fc0a4ca4d72';
+const now = () => Math.floor(Date.now() / 1000);
+const project = 'https://dayfoldexample123456.supabase.co';
+const origin = 'https://dayfold.example.test';
+const endpoint = project + '/functions/v1/dayfold-billing';
+
+function fixture() {
+  const env = {
+    SUPABASE_URL: project,
+    SUPABASE_ANON_KEY: 'mock-public',
+    SUPABASE_SERVICE_ROLE_KEY: 'mock-private',
+    DAYFOLD_SITE_URL: origin + '/dayfold/',
+    DAYFOLD_STRIPE_KEY: 'sk_test_local',
+    DAYFOLD_STRIPE_WEBHOOK_SECRET: 'whsec_example',
+    DAYFOLD_STRIPE_PRICE: 'price_Monthly',
+  };
+  const price = {
+    id: env.DAYFOLD_STRIPE_PRICE,
+    active: true,
+    livemode: false,
+    billing_scheme: 'per_unit',
+    currency: 'usd',
+    unit_amount: 499,
+    recurring: { interval: 'month', interval_count: 1, usage_type: 'licensed' },
+  };
+  const account = { customer: null, seed: 'seed', revision: 0, trialUsed: false, premium: false };
+  const sub = {
+    livemode: false,
+    customer: 'cus_Saved',
+    status: 'trialing',
+    trial_end: now() + 1209600,
+    items: { data: [{ price, quantity: 1, current_period_end: now() + 2592000 }] },
+    latest_invoice: { status: 'paid' },
+  };
+  const f = {
+    env,
+    account,
+    price,
+    sub,
+    plans: [],
+    sessions: [],
+    calls: [],
+    states: [],
+    user: { id, email_confirmed_at: '2026-01-01', is_anonymous: false },
+  };
+  async function send(url, opts) {
+    const { origin, pathname } = new URL(url);
+    const stripe = origin === 'https://api.stripe.com';
+    const data = !opts.body ? {} : stripe ? Object.fromEntries(opts.body) : JSON.parse(opts.body);
+    f.calls.push({ origin, pathname, data, headers: opts.headers });
+    const reply = (v, status = 200) => Response.json(v, { status });
+    if (origin === project) {
+      if (pathname === '/auth/v1/user') {
+        return opts.headers.authorization === 'Bearer verified' && opts.headers.apikey === 'mock-public'
+          ? reply(f.user)
+          : reply({}, 401);
+      }
+      if (opts.headers.apikey !== 'mock-private') return reply({}, 403);
+      if (pathname.endsWith('billing_account')) {
+        if (data.lookup_customer) return reply(data.lookup_customer === account.customer ? account : null);
+        if (data.user_key !== id) return reply({}, 403);
+        if (data.link_customer) account.customer = data.link_customer;
+        return reply(account);
+      }
+      if (pathname.endsWith('billing_state')) {
+        f.states.push(data);
+        if (f.contended) {
+          f.contended = false;
+          account.revision++;
+          sub.status = 'canceled';
+          return reply(false);
+        }
+        if (account.revision !== data.expected_revision) return reply(false);
+        account.revision++;
+        account.trialUsed ||= data.used_trial;
+        return reply(true);
+      }
+    }
+    if (!stripe || opts.headers.authorization !== 'Bearer ' + env.DAYFOLD_STRIPE_KEY) return reply({}, 401);
+    if (pathname === '/v1/prices/price_Monthly') return reply(price);
+    if (pathname === '/v1/customers') return reply({ id: 'cus_Saved', livemode: false });
+    if (pathname === '/v1/subscriptions') return reply({ data: f.plans, has_more: false });
+    if (pathname === '/v1/checkout/sessions' && opts.method === 'GET') return reply({ data: f.sessions });
+    if (pathname === '/v1/checkout/sessions') return reply({ url: 'https://checkout.stripe.com/c/pay/mock' });
+    if (pathname === '/v1/billing_portal/sessions')
+      return reply({ url: 'https://billing.stripe.com/p/session/mock' });
+    throw new Error('Unmocked request');
+  }
+  const request = async (payload, headers) =>
+    (await edge).run(
+      new Request(endpoint, { method: 'POST', headers, body: payload }),
+      (key) => env[key],
+      send,
+    );
+  f.click = (action, data = {}, headers = {}) =>
+    request(JSON.stringify({ action, ...data }), { origin, authorization: 'Bearer verified', ...headers });
+  f.event = ({
+    customer = 'cus_Saved',
+    timestamp = now(),
+    live = false,
+    tamper = false,
+    type = 'customer.subscription.updated',
+  } = {}) => {
+    const raw = JSON.stringify({ type, livemode: live, data: { object: { customer, status: 'active' } } });
+    const sig = createHmac('sha256', env.DAYFOLD_STRIPE_WEBHOOK_SECRET)
+      .update(timestamp + '.' + raw)
+      .digest('hex');
+    return request(tamper ? raw + ' ' : raw, {
+      'stripe-signature': 't=' + timestamp + ',v1=' + 'a'.repeat(64) + ',v1=' + sig,
+    });
+  };
+  return f;
+}
+
+test('billing requires a verified session and configured provider, and refuses forged actions', async () => {
+  const f = fixture();
+  assert.equal((await f.click('checkout', {}, { origin: 'https://outside.test' })).status, 403);
+  assert.equal((await f.click('checkout', {}, { authorization: 'Bearer invalid' })).status, 401);
+  f.user.is_anonymous = true;
+  assert.equal((await f.click('portal')).status, 401);
+  f.user.is_anonymous = false;
+  assert.equal((await f.click('grant')).status, 400);
+  delete f.env.DAYFOLD_STRIPE_WEBHOOK_SECRET;
+  assert.deepEqual(await (await f.click('status')).json(), { enabled: false });
+  assert.equal((await f.click('checkout')).status, 503);
+  assert.ok(f.calls.every((c) => c.pathname === '/auth/v1/user'));
+});
+
+test('checkout binds a server-created customer and a single 14-day trial, then opens their portal', async () => {
+  const f = fixture();
+  const injected = {
+    customer: 'cus_Stranger',
+    user_key: 'other',
+    trial_days: 365,
+    price: 'price_Other',
+    site: 'https://outside.test',
+  };
+  const first = await f.click('checkout', injected);
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get('access-control-allow-origin'), origin);
+  const checkout = f.calls.at(-1);
+  assert.equal(checkout.headers['Idempotency-Key'], 'dayfold-checkout-seed-first');
+  assert.equal(checkout.data['subscription_data[trial_period_days]'], '14');
+  assert.equal(checkout.data['line_items[0][price]'], f.price.id);
+  assert.equal(checkout.data.success_url, f.env.DAYFOLD_SITE_URL);
+  assert.equal(checkout.data.customer, 'cus_Saved');
+  assert.ok(!JSON.stringify(checkout).includes(id));
+  assert.deepEqual(f.states, [], 'Checkout cannot grant Premium');
+  f.sessions = [
+    {
+      status: 'open',
+      client_reference_id: 'seed',
+      mode: 'subscription',
+      url: 'https://checkout.stripe.com/continue',
+    },
+  ];
+  assert.deepEqual(await (await f.click('checkout')).json(), { url: f.sessions[0].url });
+  f.sessions = [];
+  f.plans = [f.sub];
+  assert.equal((await f.click('checkout')).status, 409);
+  f.sub.status = 'canceled';
+  assert.equal((await f.click('checkout')).status, 200);
+  assert.equal(f.calls.at(-1).data['subscription_data[trial_period_days]'], undefined);
+  assert.equal((await f.click('portal', injected)).status, 200);
+  assert.deepEqual(f.calls.at(-1).data, { customer: 'cus_Saved', return_url: f.env.DAYFOLD_SITE_URL });
+});
+
+test('an incorrect price, interval, quantity scheme, currency or mode fails before Checkout', async () => {
+  for (const fields of [
+    { unit_amount: 500 },
+    { currency: 'eur' },
+    { livemode: true },
+    { active: false },
+    { recurring: { interval: 'year' } },
+    { billing_scheme: 'tiered' },
+  ]) {
+    const f = fixture();
+    Object.assign(f.price, fields);
+    assert.equal((await f.click('checkout')).status, 503);
+    assert.ok(!f.calls.some((c) => c.pathname === '/v1/checkout/sessions'));
+  }
+});
+
+test('webhooks reject tampering, old signatures, future signatures and cross-mode events before any transport', async () => {
+  const f = fixture();
+  for (const args of [
+    { tamper: true },
+    { timestamp: now() - 301 },
+    { timestamp: now() + 310 },
+    { live: true },
+  ])
+    assert.equal((await f.event(args)).status, 400);
+  assert.deepEqual(f.calls, []);
+  assert.equal((await f.event({ customer: 'cus_Unknown' })).status, 200);
+  assert.deepEqual(f.states, []);
+});
+
+test('webhooks reconcile authoritative status and retry stale revisions without resurrecting access', async () => {
+  const f = fixture();
+  f.account.customer = 'cus_Saved';
+  f.plans = [f.sub];
+  const deliver = async (type) => {
+    assert.equal((await f.event({ type })).status, 200);
+    return f.states.at(-1);
+  };
+  assert.equal((await deliver()).expires, new Date(f.sub.trial_end * 1000).toISOString());
+  f.sub.status = 'active';
+  f.sub.cancel_at_period_end = true;
+  assert.equal((await deliver('invoice.paid')).canceling, true);
+  assert.equal(f.states.at(-1).new_state, 'active');
+  assert.equal(
+    f.states.at(-1).expires,
+    new Date(f.sub.items.data[0].current_period_end * 1000).toISOString(),
+  );
+  f.sub.latest_invoice.status = 'open';
+  assert.equal((await deliver('invoice.payment_failed')).new_state, 'past_due');
+  f.sub.latest_invoice.status = 'paid';
+  f.contended = true;
+  const before = f.states.length;
+  assert.equal((await deliver()).new_state, 'canceled');
+  assert.equal(f.states.length, before + 2);
+  assert.equal((await deliver('customer.subscription.created')).expires, null);
+  f.sub.status = 'active';
+  f.price.unit_amount = 299;
+  assert.equal((await deliver()).new_state, 'paused');
+});

@@ -104,7 +104,7 @@
         } else {
           result = {};
           // A schedule and its repeat rule must remain valid together.
-          const schedule = ['when', 'repeat', 'monthDay', 'time', 'evening', 'reminder', 'timeZone'];
+          const schedule = ['when', 'repeat', 'cycle', 'monthDay', 'time', 'evening', 'reminder', 'timeZone'];
           const fields = Object.keys(old);
           for (const field of fields) {
             if (schedule.includes(field)) continue;
@@ -410,6 +410,9 @@
       } catch (error) {
         if (signal.aborted) return status;
         if (phase === 'network') {
+          if (error?.code === 'sealed') {
+            return report('error', 'Unlock your encrypted planner in Settings → Privacy & history.', { code: 'sealed' });
+          }
           if (error?.code === 'premium') {
             return report('locked', 'Premium access is required to sync.', { code: 'premium' });
           }

@@ -5,7 +5,7 @@
   const DAY = 86_400_000;
   const monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const datePattern = /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
-  const repeats = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+  const repeats = ['none', 'daily', 'weekdays', 'weekly', 'monthly', 'yearly'];
   const reminderMinutes = Object.freeze([0, 5, 10, 15, 30, 60, 120, 1440]);
   const knownZones = new Set();
   const fileLimit = 512 * 1024,
@@ -18,9 +18,11 @@
 
   function today() {
     const now = new Date();
-    return [String(now.getFullYear()).padStart(4, '0'), pad(now.getMonth() + 1), pad(now.getDate())].join(
-      '-',
-    );
+    return [
+      String(now.getFullYear()).padStart(4, '0'),
+      pad(now.getMonth() + 1),
+      pad(now.getDate()),
+    ].join('-');
   }
 
   // Only today() reads the local clock. Calendar arithmetic uses UTC midnight
@@ -112,6 +114,24 @@
     );
     return { name: text(file.name, 255, 'attachment name', true), size: file.size, data };
   }
+  function cycleRule(rule, repeat) {
+    if (rule === null) return null;
+    check(record(rule), 'repeat rule');
+    const { every = 1, days = [], after = false, until = '' } = rule;
+    check(Number.isInteger(every) && every >= 1 && every <= 99, 'repeat interval');
+    check(
+      Array.isArray(days) &&
+        days.length <= 7 &&
+        days.every((d) => Number.isInteger(d) && d >= 0 && d < 7),
+      'repeat days',
+    );
+    check(!days.length || repeat === 'weekly', 'weekly selection');
+    check(typeof after === 'boolean' && !(after && days.length), 'repeat anchor');
+    check(until === '' || isDate(until), 'repeat end date');
+    return every === 1 && !days.length && !after && !until
+      ? null
+      : { every, days: [...new Set(days)].sort(), after, until };
+  }
   // A new draft may have a blank title. Saved tasks must have an ID and title.
   function task(fields = {}) {
     check(record(fields), 'task');
@@ -129,6 +149,7 @@
       timeZone = '',
       deadline = '',
       repeat = 'none',
+      cycle = null,
       completed = '',
       deleted = '',
       sample = false,
@@ -184,11 +205,12 @@
       timeZone: enabled ? timeZone : '',
       deadline,
       repeat: scheduled ? repeat : 'none',
+      cycle: scheduled && repeat !== 'none' ? cycleRule(cycle, repeat) : null,
       completed,
       deleted,
       sample: flag(sample, 'sample status'),
       nextId: nextId === '' ? '' : id(nextId),
-      monthDay: repeat === 'monthly' && scheduled ? monthDay : 0,
+      monthDay: ['monthly', 'yearly'].includes(repeat) && scheduled ? monthDay : 0,
       priority,
       stage,
       quadrant,
@@ -273,15 +295,20 @@
       check(!clean.projectId || projectIds.has(clean.projectId), 'project reference');
       check(clean.nextId !== clean.id, 'recurrence reference');
       check(item.repeat === undefined || item.repeat === clean.repeat, 'unscheduled repetition');
+      check(item.cycle == null || !!clean.cycle, 'inactive repeat rule');
       check(item.reminder === undefined || item.reminder === clean.reminder, 'unscheduled reminder');
-      check(item.timeZone === undefined || item.timeZone === clean.timeZone, 'unused reminder time zone');
+      check(
+        item.timeZone === undefined || item.timeZone === clean.timeZone,
+        'unused reminder time zone',
+      );
       return clean;
     });
 
     checkLinks(tasks);
     let size = 0;
     for (const item of tasks) for (const file of item.files) size += file.size;
-    if (size > plannerFileLimit) throw new Error('Attachments exceed 1.5 MB. Remove a file and try again.');
+    if (size > plannerFileLimit)
+      throw new Error('Attachments exceed 1.5 MB. Remove a file and try again.');
     const { settings = {} } = state;
     check(record(settings), 'settings');
     const preferences = {};
@@ -342,43 +369,57 @@
     return [];
   }
 
-  function nextMonth(after, day) {
-    const monthStart = new Date(after);
-    monthStart.setUTCDate(1);
-    for (let offset = 0; offset <= 1; offset++) {
-      const date = new Date(monthStart);
-      date.setUTCMonth(date.getUTCMonth() + offset + 1, 0);
-      date.setUTCDate(Math.min(day, date.getUTCDate()));
-      const result = date.toISOString().slice(0, 10);
-      if (isDate(result) && result > after) return result;
+  // Skip missed periods arithmetically, preserving the original cadence.
+  // Selected weekdays belong to a Monday-first week. Completion-relative
+  // intervals instead count from the day the user actually finished.
+  function nextDate(item, date) {
+    if (item.repeat === 'none') return '';
+    const { every = 1, days = [], after = false, until = '' } = item.cycle || {};
+    const start = after ? date : item.when;
+    const cutoff = start > date ? start : date;
+    if (until && cutoff >= until) return '';
+    const elapsed = (Date.parse(cutoff) - Date.parse(start)) / DAY;
+    const weekday = (d) => (new Date(d).getUTCDay() + 6) % 7;
+    let when;
+    if (item.repeat === 'monthly' || item.repeat === 'yearly') {
+      const step = every * (item.repeat === 'yearly' ? 12 : 1);
+      const months = (d) => Number(d.slice(0, 4)) * 12 + Number(d.slice(5, 7));
+      const anchor = (!after && item.monthDay) || Number(start.slice(8));
+      const count = Math.max(1, Math.floor((months(cutoff) - months(start)) / step));
+      const candidate = (n) => {
+        const d = new Date(start);
+        d.setUTCMonth(d.getUTCMonth() + step * n + 1, 0);
+        d.setUTCDate(Math.min(anchor, d.getUTCDate()));
+        if (d.getUTCFullYear() > 9999)
+          throw new RangeError('No later month in the supported date range.');
+        return d.toISOString().slice(0, 10);
+      };
+      when = candidate(count);
+      if (when <= cutoff) when = candidate(count + 1);
+    } else if (item.repeat === 'weekly' && days.length) {
+      const week = 7 * every;
+      const pos = (weekday(start) + elapsed) % week;
+      const offsets = days.map((d) => (((d + 6) % 7) - pos + week) % week || week);
+      when = addDays(cutoff, Math.min(...offsets));
+    } else if (item.repeat === 'weekdays') {
+      const first = weekday(start);
+      const businessDays = (n) => 5 * Math.floor(n / 7) + Math.min(n % 7, 5);
+      const passed = businessDays(first + 1 + elapsed) - businessDays(first + 1);
+      let left = every - (passed % every);
+      let shift = 0;
+      while (left) if ((first + elapsed + ++shift) % 7 < 5) left--;
+      when = addDays(cutoff, shift);
+    } else {
+      const step = every * (item.repeat === 'weekly' ? 7 : 1);
+      when = addDays(cutoff, step - (elapsed % step));
     }
-    throw new RangeError('No later month in the supported date range.');
+    return until && when > until ? '' : when;
   }
 
   function successor(item, date) {
-    // Preserve the original calendar anchor, even after a short month or a
-    // late completion. Early completion must still advance a full interval.
-    const after = date > item.when ? date : item.when;
-    const monthDay = item.monthDay || Number(item.when.slice(8));
-    let when;
-    switch (item.repeat) {
-      case 'daily':
-        when = addDays(after, 1);
-        break;
-      case 'weekdays': {
-        const day = new Date(after).getUTCDay();
-        when = addDays(after, day === 5 ? 3 : day === 6 ? 2 : 1);
-        break;
-      }
-      case 'weekly': {
-        const elapsed = (Date.parse(after) - Date.parse(item.when)) / DAY;
-        when = addDays(after, 7 - (elapsed % 7));
-        break;
-      }
-      case 'monthly':
-        when = nextMonth(after, monthDay);
-        break;
-    }
+    const when = nextDate(item, date);
+    if (!when) return null;
+    const monthDay = item.cycle?.after ? 0 : item.monthDay || Number(item.when.slice(8));
     const offset = (Date.parse(when) - Date.parse(item.when)) / DAY;
     return task({
       ...item,
@@ -402,14 +443,17 @@
     if (index < 0 || state.tasks[index].deleted) return state;
     const tasks = state.tasks.slice();
     const current = tasks[index];
-    if (!current.completed && blocked(tasks, current)) throw new Error('Complete the prerequisites first.');
+    if (!current.completed && blocked(tasks, current))
+      throw new Error('Complete the prerequisites first.');
     const updated = { ...current, completed: current.completed ? '' : date };
     // Keep this marker even after reopening or deleting the next task. It is
     // a history marker, not a live reference. Edits to later tasks survive.
     if (updated.completed && updated.repeat !== 'none' && !updated.nextId) {
       const next = successor(current, date);
-      updated.nextId = next.id;
-      tasks.splice(index + 1, 0, next);
+      if (next) {
+        updated.nextId = next.id;
+        tasks.splice(index + 1, 0, next);
+      }
     }
     tasks[index] = updated;
     return { ...state, tasks };
@@ -429,6 +473,7 @@
     validate,
     list,
     toggle,
+    nextDate,
     reminderMinutes,
     isTimeZone,
   });

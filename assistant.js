@@ -42,6 +42,22 @@
     return M.isDate(date) ? date : '';
   }
 
+  const recurringDays = new RegExp(
+    String.raw`(?:^|\s)every\s+(?:(other)\s+)?((?:${weekPattern})(?:(?:,\s*(?:and\s+)?|\s+and\s+)(?:${weekPattern}))*)\b`,
+    'i',
+  );
+  function repeatLabel(t) {
+    const c = t.cycle;
+    if (!c) return t.repeat;
+    const unit = { daily: 'day', weekly: 'week', weekdays: 'weekday', monthly: 'month', yearly: 'year' }[
+      t.repeat
+    ];
+    const main = c.every > 1 ? 'Every ' + c.every + ' ' + unit + 's' : t.repeat;
+    const days = (c.days || []).map((d) => dayNames[d]).join(', ');
+    return [main, days, c.after ? 'after completion' : '', c.until ? 'through ' + c.until : '']
+      .filter(Boolean)
+      .join(' · ');
+  }
   // Parse only unambiguous fields. Invalid dates, duplicate dates and ordinary
   // numbers remain in the title so a capture never silently drops them.
   function parse(title, date = M.today()) {
@@ -70,6 +86,21 @@
         return ' ';
       },
     );
+    text = text.replace(recurringDays, (all, other, list) => {
+      const days = [
+        ...new Set(
+          list
+            .toLowerCase()
+            .split(/,\s*(?:and\s+)?|\s+and\s+/)
+            .map((s) => dayNames.indexOf(s.slice(0, 3))),
+        ),
+      ];
+      if (days.length === 1 && !other) return all;
+      fields.when = M.addDays(date, Math.min(...days.map((d) => (d - weekday(date) + 7) % 7)));
+      fields.repeat = 'weekly';
+      fields.cycle = { every: other ? 2 : 1, days };
+      return ' ';
+    });
     text = text.replace(onDate, (all, prefix, input, start, source) => {
       if (start && !/\s|,/.test(source[start - 1])) return all;
       if (/^[@/]|^\.\w/.test(source.slice(start + all.length))) return all;
@@ -89,7 +120,27 @@
       return ' ';
     });
     text = text.replace(
-      /\b(daily|weekdays|weekly|monthly|every (?:day|weekday|week|month))\b/i,
+      /(?:^|\s)every\s+(other|[1-9]\d?)\s+(day|weekday|week|month|year)s?\b/i,
+      (all, n, unit) => {
+        if (fields.repeat) return all;
+        fields.repeat = {
+          day: 'daily',
+          weekday: 'weekdays',
+          week: 'weekly',
+          month: 'monthly',
+          year: 'yearly',
+        }[unit.toLowerCase()];
+        fields.cycle = { every: Number(n) || 2 };
+        const dow = weekday(date);
+        fields.when ||=
+          fields.repeat === 'weekdays' && ![1, 2, 3, 4, 5].includes(dow)
+            ? M.addDays(date, dow === 6 ? 2 : 1)
+            : date;
+        return ' ';
+      },
+    );
+    text = text.replace(
+      /\b(daily|weekdays|weekly|monthly|yearly|every (?:day|weekday|week|month|year))\b/i,
       (all, token, start, source) => {
         if (start && !/\s|,/.test(source[start - 1])) return all;
         // Avoid interpreting "write the weekly report" as a recurring capture.
@@ -106,6 +157,7 @@
             'every weekday': 'weekdays',
             'every week': 'weekly',
             'every month': 'monthly',
+            'every year': 'yearly',
           }[value] || value;
         if (!fields.when) {
           const dow = weekday(date);
@@ -146,7 +198,8 @@
 
   const active = (task) => !task.completed && !task.deleted;
   const planned = (task) => M.isDate(task.when);
-  const overdue = (t, date) => Boolean((t.deadline && t.deadline < date) || (planned(t) && t.when < date));
+  const overdue = (t, date) =>
+    Boolean((t.deadline && t.deadline < date) || (planned(t) && t.when < date));
   const minutes = (t) => (t.estimate ? Math.max(5, t.estimate - Math.floor((t.spent || 0) / 60)) : 30);
   function score(t, date = M.today()) {
     if (!active(t)) return 0;
@@ -227,7 +280,11 @@
       : new Date(date + 'T' + t.time).getTime();
 
   function schedule(tasks, date = M.today(), capacity = 240, now = Date.now()) {
-    const days = Array.from({ length: 7 }, (_, i) => ({ day: M.addDays(date, i), load: 0, proposed: 0 }));
+    const days = Array.from({ length: 7 }, (_, i) => ({
+      day: M.addDays(date, i),
+      load: 0,
+      proposed: 0,
+    }));
     const byDate = new Map(days.map((d) => [d.day, d]));
     const work = tasks.filter(active);
     const open = new Set(work.map((t) => t.id));
@@ -244,7 +301,8 @@
           slots.push([start, start + minutes(t) * 60000]);
         }
       }
-      if (t.stage === 'waiting' || t.when === 'someday' || t.depends?.some((id) => open.has(id))) continue;
+      if (t.stage === 'waiting' || t.when === 'someday' || t.depends?.some((id) => open.has(id)))
+        continue;
       const level = priority(t, date);
       const points = { high: 200, normal: 100, low: 0 }[level] + score(t, date);
       ranked.push({ task: t, level, points });
@@ -260,6 +318,8 @@
       for (const day of days) {
         if (limit && day.day > limit) break;
         if (task.repeat === 'weekdays' && [0, 6].includes(weekday(day.day))) continue;
+        if (task.cycle?.days.length && !task.cycle.days.includes(weekday(day.day))) continue;
+        if (task.cycle?.until && task.cycle.until < day.day) continue;
         const load = day.load + day.proposed;
         if (load + duration > capacity) continue;
         // Higher priorities and overdue work take the earliest feasible day.
@@ -519,7 +579,9 @@
   const duration = (n) =>
     !n
       ? '0m'
-      : [n >= 60 ? Math.floor(n / 60) + 'h' : '', n % 60 ? (n % 60) + 'm' : ''].filter(Boolean).join(' ');
+      : [n >= 60 ? Math.floor(n / 60) + 'h' : '', n % 60 ? (n % 60) + 'm' : '']
+          .filter(Boolean)
+          .join(' ');
   function create(api) {
     const { h, button, main, modal } = api;
     const btn = (action, text, glyph = '', style = '', attrs = '') =>
@@ -548,7 +610,8 @@
           const full = total > capacity;
           if (full) over.push(dates(day) + ' by ' + duration(total - capacity));
           const dayLabel = i ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday(day)] : 'Today';
-          const label = dates(day) + ', ' + duration(load) + ' planned, ' + duration(added) + ' suggested';
+          const label =
+            dates(day) + ', ' + duration(load) + ' planned, ' + duration(added) + ' suggested';
           return `<li class="${full ? 'ai-over' : ''}" aria-label="${label}" title="${label}">
           <span>${dayLabel}</span><strong>${duration(total)}</strong>
           <div class="ai-track"><i style="width:${Math.min(100, (load / capacity) * 100)}%"></i><b style="width:${(added / capacity) * 100}%"></b></div></li>`;
@@ -767,7 +830,8 @@
         const answer = await assist(kind, data, session.signal);
         if (!el.isConnected || running !== session) return;
         if (!answer) {
-          message.textContent = 'No usable on-device result. The offline suggestions are still available.';
+          message.textContent =
+            'No usable on-device result. The offline suggestions are still available.';
         } else if (input) {
           if (input.value !== before) {
             message.textContent = 'Your edits are preserved. Try again when you finish typing.';
@@ -785,7 +849,8 @@
         }
       } catch {
         if (el.isConnected)
-          message.textContent = 'The browser model is unavailable. The offline suggestions are still here.';
+          message.textContent =
+            'The browser model is unavailable. The offline suggestions are still here.';
       } finally {
         clearTimeout(timeout);
         modal.removeEventListener('close', cancel);
@@ -872,6 +937,7 @@
   globalThis.DayAssistant = Object.freeze({
     create,
     parse,
+    repeatLabel,
     priority,
     score,
     duplicates,

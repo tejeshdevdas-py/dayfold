@@ -1,0 +1,46 @@
+.mb-panel .mb-plan {
+  border-radius: 14px;
+  padding: 18px;
+  background: var(--side);
+}
+.mb-panel .mb-plan h3 {
+  color: var(--blue);
+  font-size: 19px;
+  letter-spacing: -0.025em;
+}
+.mb-panel .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mb-panel .actions:empty {
+  display: none;
+}
+.mb-panel .mb-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.mb-panel .mb-grid div {
+  background: var(--side);
+  border-radius: 12px;
+  padding: 13px;
+}
+.mb-panel .mb-grid dt {
+  color: var(--body);
+  font-size: 13px;
+}
+.mb-panel .mb-grid dd {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font-size: 23px;
+  font-weight: 630;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+}
+.mb-panel .mb-warning {
+  border-inline-start: 3px solid var(--blue);
+  padding-inline-start: 12px;
+  color: var(--ink);
+}

@@ -3,6 +3,7 @@
 (() => {
   'use strict';
   const M = DayModel,
+    L = DayLanguage,
     $ = (s) => document.querySelector(s),
     $all = (s) => [...document.querySelectorAll(s)];
   const side = $('#side'),
@@ -17,23 +18,34 @@
     toastTask,
     historyScope,
     pendingTask = location.hash.match(/^#task=([a-zA-Z0-9_-]{1,128})$/)?.[1];
-  let loadingAccount = true;
+  let loadingAccount = true, pendingNotice = DayReminders.fromHash(location.hash);
   const reminders = DayReminders.create({
+    source: () => modules.sc?.source() || '',
     background: () => {
       const account = cloud?.current();
       return account?.premium && account?.pushEnabled && account?.status.state === 'synced';
     },
-    onDue: ({ id, title }) => {
-      toastTask = id;
-      notify('Reminder · ' + title, 'open-reminder', 'Open');
+    onDue: (item) => {
+      toastTask = item;
+      notify(L.t('Reminder · {title}', item), 'open-reminder', 'Open');
     },
-    onOpen: (id) => {
+    onOpen: (id, notice) => {
+      pendingNotice = notice;
       pendingTask = id;
       openReminder();
     },
   });
   function openReminder() {
-    if (loadingAccount || !pendingTask || modal.open || !state) return;
+    if (loadingAccount || modal.open || !state) return;
+    if (pendingNotice) {
+      const notice = pendingNotice;
+      pendingTask = pendingNotice = null;
+      if (location.hash.startsWith('#remind='))
+        history.replaceState(history.state, '', location.pathname + location.search);
+      modules.sc.openNotice(notice).catch(report);
+      return;
+    }
+    if (!pendingTask) return;
     const task = byId(pendingTask);
     if (!task || task.deleted) return;
     pendingTask = null;
@@ -89,7 +101,7 @@
   const button = (action, text, iconName = '', cls = '', args = '', size = 18) =>
     `<button type="button" class="${cls}" data-action="${action}" ${args}>${iconName ? icon(iconName, size) : ''}${text}</button>`;
   const ib = (action, label, name, extra = '', size = 18) =>
-    button(action, '', name, 'ib', `aria-label="${h(label)}" title="${h(label)}" ${extra}`, size);
+    button(action, '', name, 'ib', `aria-label="${h(L.t(label))}" title="${h(L.t(label))}" ${extra}`, size);
   const data = (id) => `data-id="${h(id)}"`;
   // Only retain indexes for the current immutable snapshot. The day is part of
   // the cache key so overdue tasks and relative dates change at local midnight.
@@ -154,6 +166,9 @@
   }
   function setupTools() {
     const api = {
+      cloud,
+      rpc: (name,args) => cloud.rpc(name,args),
+      download,
       main,
       modal,
       h,
@@ -202,11 +217,16 @@
       tags,
       settings,
     };
+    api.scheduling = DayScheduling.create(api, reminders, () => !loadingAccount);
     studio = DayStudio.create(api);
     boards = DayBoards.create(api);
     rhythm = DayRhythm.create(api);
     assistant = DayAssistant.create(api);
     modules = { st: studio, bd: boards, rh: rhythm, ai: assistant };
+    modules.sc = api.scheduling;
+    modules.cn = DayConnections.create(api);
+    modules.mb = DayMembership.create(api);
+    modules.v4 = DayControls.create(api);
   }
   function moduleFor(key) {
     if (['calendar', 'board', 'matrix'].includes(key)) return boards;
@@ -261,7 +281,7 @@
   function fmt(d, options) {
     const key = JSON.stringify(options);
     if (!calendars.has(key))
-      calendars.set(key, new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }));
+      calendars.set(key, new Intl.DateTimeFormat(L.locale(), { ...options, timeZone: 'UTC' }));
     return calendars.get(key).format(new Date(d));
   }
   const shortDate = (d) =>
@@ -272,26 +292,25 @@
     });
   const pretty = (d) =>
     d === date
-      ? 'Today'
+      ? L.t('Today')
       : d === M.addDays(date, 1)
-        ? 'Tomorrow'
+        ? L.t('Tomorrow')
         : d === M.addDays(date, -1)
-          ? 'Yesterday'
+          ? L.t('Yesterday')
           : shortDate(d);
-  const clock = (t) =>
-    (Number(t.slice(0, 2)) % 12 || 12) + t.slice(2) + (Number(t.slice(0, 2)) >= 12 ? ' PM' : ' AM');
+  const clock = L.time;
   const eventDate = (t) => (M.isDate(t.when) && (!t.deadline || t.when < t.deadline) ? t.when : t.deadline);
   const checked = (value) => (value ? ' checked' : '');
   const option = (value, label, current) =>
     `<option value="${h(value)}"${value === current ? ' selected' : ''}>${h(label)}</option>`;
   const count = (n) => (n ? `<span class="count">${n}</span>` : '');
-  const plural = (n) => n + ' task' + (n === 1 ? '' : 's');
+  const plural = (n) => L.t(n === 1 ? '{n} task' : '{n} tasks', {n});
   const styleIcon = (name, color, size = 20) =>
     `<span class="glyph" style="color:${color}">${icon(name, size)}</span>`;
 
   function notify(message, action, label) {
     clearTimeout(timer);
-    toast.innerHTML = `<span>${h(message)}</span>` + (action ? button(action, h(label)) : '');
+    toast.innerHTML = `<span>${h(L.t(message))}</span>` + (action ? button(action, h(L.t(label))) : '');
     toast.classList.add('show');
     lastMessage = () => toast.classList.remove('show');
     timer = setTimeout(lastMessage, 5500);
@@ -395,6 +414,7 @@
     if (db) {
       lastMessage?.();
       toastTask = null;
+      if (!location.hash.startsWith('#remind=')) pendingNotice = null;
       if (!location.hash.startsWith('#task=')) pendingTask = null;
     }
     historyScope = M.task().id;
@@ -428,16 +448,44 @@
     render();
     openReminder();
   }
+  function launchAction() {
+    if (!state || loadingAccount) return;
+    const hash=location.hash;
+    const id=hash.match(/^#task=([a-zA-Z0-9_-]{1,128})$/)?.[1];
+    if (hash!=='#capture'&&hash!=='#widget'&&!id)return;
+    if(modal.open && !closeDialog())return;
+    history.replaceState(history.state,'',location.pathname+location.search);
+    if(id){pendingTask=id;openReminder()}
+    else if(hash==='#capture')studio.capture();
+    else modules.v4.compact();
+  }
+  globalThis.DayfoldWidgetSnapshot=()=>{
+    if(!state||loadingAccount||cloud?.current().signingOut)return null;
+    return list('today').filter(t=>!t.sample&&!t.completed&&!t.deleted).slice(0,5)
+      .map(({id,title,time})=>({id,title,time}));
+  };
+  window.addEventListener('hashchange',launchAction);
   function start() {
-    setupTools();
+    let activeIdentity;
     cloud = DayCloud.create({
       source: useSource,
       busy: editing,
-      onUpdate: (info) => preferences.update(info),
+      onUpdate: (info) => {
+        if(activeIdentity!==info.userId){
+          modules.cn?.reset();
+          modules.mb?.reset();
+          modules.v4?.reset();
+          activeIdentity=info.userId;
+          if (modal.open && modal.matches('.mb-panel, .connections, .v4')) closeDialog(true);
+        }
+        preferences.update(info);
+        modules.v4?.observe(info);
+      },
       onNotice: (message) => {
         if (!modal.open) notify(message, 'account', 'Review');
       },
     });
+    setupTools();
     preferences = DayPreferences.create({
       cloud,
       modal,
@@ -452,17 +500,14 @@
       read: () => state,
     });
     useSource(null);
-    if (state && location.hash === '#capture') {
-      history.replaceState(null, '', location.pathname + location.search);
-      studio.capture();
-    }
     if (state)
       cloud
         .start()
         .catch(report)
         .finally(() => {
           loadingAccount = false;
-          reminders.update(state);
+          modules.sc.refresh();
+          if (['#capture','#widget'].includes(location.hash)) launchAction();
           openReminder();
         });
   }
@@ -471,6 +516,7 @@
     pop.hidePopover();
     modal.close();
     reminders.update(null);
+    modules.sc?.reset();
     state = null;
     document.body.classList.add('blocked');
     main.innerHTML = `<section class="recovery"><img src="./mark.svg" alt="" width="44"><h1>Dayfold</h1><p>${h(error.code ? error.message : 'Allow site storage to open your planner.')}</p>
@@ -492,7 +538,7 @@
     const page = (k) =>
       studio.hidden(k)
         ? ''
-        : nav(k, labels[k], styleIcon(...views[k]), ['inbox', 'today'].includes(k) ? list(k).length : 0);
+        : nav(k, L.t(labels[k]), styleIcon(...views[k]), ['inbox', 'today'].includes(k) ? list(k).length : 0);
     const heading = (name, action) =>
       `<div class="side-heading">${button('section', h(name) + icon(collapsed.has(name) ? 'forward' : 'down', 13), '', '', 'data-value="' + name + '" aria-expanded="' + !collapsed.has(name) + '"')}${action ? ib(action, 'New project', 'plus', '', 17) : ''}</div>`;
     const saved = studio.smartLists();
@@ -520,6 +566,7 @@
      : ''
  }</nav>
  <div class="side-foot"><div id="account-indicator">${preferences.indicator()}</div>${page('trash')}<div>${button('settings', 'Settings', 'gear', 'nav')}${ib('help', 'Keyboard shortcuts', 'help', '', 19)}</div></div>`;
+    L.decorate(side);
     side.querySelector('.side-scroll').scrollTop = scroll;
     syncPanel();
   }
@@ -556,7 +603,7 @@
     const detail = (name, label, cls = '') =>
       `<span class="detail ${cls}">${icon(name, 15)}${h(label)}</span>`;
     const flags = [
-      blockedTask(t) ? detail('chain', 'Blocked', 'dependency') : '',
+      blockedTask(t) ? detail('chain', L.t('Blocked'), 'dependency') : '',
       t.files.length ? detail('clip', t.files.length) : '',
       t.priority === 'high'
         ? '<span title="High priority" class="due">' + icon('flag', 15) + '</span>'
@@ -593,9 +640,9 @@
     if (bulk && !t.deleted && !complete) return studio.selectRow(t, selected.has(t.id), metadata(t));
     return `<div class="row${complete ? ' complete' : ''}" ${data(t.id)}${movable ? ' draggable="true"' : ''}>
  ${movable ? '<span class="grip">' + icon('grip', 14) + '</span>' : ''}
- ${t.deleted ? ib('restore', 'Restore ' + t.title, 'undo', data(t.id)) : button('toggle', complete ? icon('check', 15) : '', '', 'toggle', `${data(t.id)} role="checkbox" aria-checked="${complete}" aria-label="${h(t.title)}"`)}
+ ${t.deleted ? ib('restore', L.t('Restore {title}', t), 'undo', data(t.id)) : button('toggle', complete ? icon('check', 15) : '', '', 'toggle', `${data(t.id)} role="checkbox" aria-checked="${complete}" aria-label="${h(t.title)}"`)}
  <button class="task" data-action="${t.deleted ? 'restore' : 'edit'}" ${data(t.id)} ${t.deleted ? 'title="Restore task"' : ''}>${metadata(t)}</button>
- ${ib('taskmenu', 'Actions for ' + t.title, 'more', data(t.id))}</div>`;
+ ${ib('taskmenu', L.t('Actions for {title}', t), 'more', data(t.id))}</div>`;
   }
   // A single budget spans every date and section. Expanding one long section
   // must not eagerly build thousands of hidden buttons further down the page.
@@ -616,7 +663,7 @@
       : null;
   function sectionHeader({ key, title, art, tasks, add }) {
     const open = !collapsed.has(key),
-      extra = add ? ib('new', 'Add task to ' + title, 'plus', 'data-value="' + h(add) + '"', 17) : '';
+      extra = add ? ib('new', L.t('Add task to {title}', {title:L.t(title)}), 'plus', 'data-value="' + h(add) + '"', 17) : '';
     return `<div class="group-top"><h2>
  <button data-action="section" data-value="${h(key)}" aria-expanded="${open}">${art}${h(title)}${count(tasks.length)}${icon(open ? 'down' : 'forward', 15)}</button></h2>${extra}</div>`;
   }
@@ -732,7 +779,6 @@
   }
   function render() {
     if (!state) return;
-    if (!loadingAccount && indexed !== state) reminders.update(state);
     indexSnapshot();
     pop.hidePopover();
     const project = view.startsWith('project:') ? proj(view.slice(8)) : null,
@@ -745,7 +791,7 @@
       observer?.disconnect();
       pending = [];
     }
-    const title = smart?.name || project?.name || (tag ? '#' + tag : labels[view]),
+    const title = smart?.name || project?.name || (tag ? '#' + tag : L.t(labels[view])),
       today = view === 'today';
     navigation();
     document.title = title + ' · Dayfold';
@@ -756,12 +802,12 @@
     if (sort === 'time') tasks.sort((a, b) => (a.time || 'z').localeCompare(b.time || 'z'));
     if (sort === 'deadline') tasks.sort((a, b) => (a.deadline || 'z').localeCompare(b.deadline || 'z'));
     if (sort === 'priority') tasks.sort((a, b) => studio.score(a) - studio.score(b));
-    let sub = module ? tools[view][3] : plural(tasks.length);
+    let sub = module ? L.t(tools[view][3]) : plural(tasks.length);
     if (today) {
       const total = tasks.length + completed.length;
       sub =
         progress(completed.length / (total || 1), '#477cf0', 17) +
-        `${completed.length} of ${total} completed`;
+        L.t('{done} of {total} completed', {done:completed.length,total});
     }
     const art = today
       ? ''
@@ -794,6 +840,7 @@
  }
  <div id="groups">${module ? module.render(view) : groups(tasks, completed)}</div>
  </div>`;
+    L.decorate(main);
     for (const m of Object.values(modules)) m.refresh?.();
     const more = main.querySelector('[data-action=load-more]');
     if (more) observer?.observe(more);
@@ -805,6 +852,7 @@
     anchor = el;
     menuScroll = main.scrollTop;
     pop.innerHTML = html;
+    L.decorate(pop);
     pop.showPopover();
     const r = el.getBoundingClientRect(),
       width = pop.offsetWidth;
@@ -918,6 +966,7 @@
     modal.innerHTML =
       `<div class="modal-head"><h2 id="modal-title">${h(title)}</h2>${ib('close', 'Close', 'close')}</div>` +
       html;
+    L.decorate(modal);
     if (!modal.open) modal.showModal();
     modal.scrollTop = 0;
     modal.querySelector(focus || 'button')?.focus({ preventScroll: true });
@@ -931,7 +980,7 @@
     return modal.open && (baseline !== signature() || (dialogKind === 'editor' && studio.filesDirty()));
   }
   function closeDialog(force = false) {
-    if (!force && dirty() && !window.confirm('Discard your unsaved changes?')) return false;
+    if (!force && dirty() && !window.confirm(L.t('Discard your unsaved changes?'))) return false;
     matches = [];
     modal.close();
     modal.innerHTML = '';
@@ -940,7 +989,7 @@
     if (changed) refresh();
     tick();
     cloud?.onClose();
-    if (pendingTask) queueMicrotask(openReminder);
+    if (pendingTask || pendingNotice) queueMicrotask(openReminder);
     return true;
   }
   const footer = (label, actions = '') =>
@@ -994,6 +1043,7 @@
       weekdays: 'Weekdays',
       weekly: 'Weekly',
       monthly: 'Monthly',
+      yearly: 'Yearly',
     })
       .map(([v, label]) => option(v, label, t.repeat))
       .join('');
@@ -1026,6 +1076,7 @@
    .map((t) => option(t, t))
    .join('')}</datalist>
  </div>
+ ${modules.sc.fields(t)}
  ${studio.advanced(t)}
  ${footer(create ? 'Add task' : 'Save changes', create ? '' : ib('trash', 'Move to trash', 'trash', data(t.id)))}
  </form>`,
@@ -1049,18 +1100,19 @@
     f.reminder.disabled = !ready;
     const timeZone = draft.timeZone || DayReminders.zone();
     $('#reminder-hint').textContent = !ready
-      ? 'Set a date and time to enable reminders.'
+      ? L.t('Set a date and time to enable reminders.')
       : timeZone +
         ' · ' +
-        (cloud.current().premium && cloud.current().pushEnabled
+        L.t(cloud.current().premium && cloud.current().pushEnabled
           ? 'Background alerts on this device.'
           : 'Open Dayfold for alerts. More options in Settings.');
     f.repeat.disabled = !scheduled || !!draft.nextId;
-    f.repeat.title = !scheduled
+    f.repeat.title = L.t(!scheduled
       ? 'Choose a date to repeat this task'
       : draft.nextId
         ? 'Edit the next occurrence to change this schedule'
-        : '';
+        : '');
+    modules.sc.preview();
   }
   function saveTask(form) {
     const f = form.elements;
@@ -1080,6 +1132,7 @@
       }))
       .filter((i) => i.text);
     const extras = studio.readExtras(form);
+    const place = modules.sc.readPlace(form);
     // A focus session can finish while this draft is open. Retain its exact
     // seconds unless the user explicitly edited the tracked time.
     if (!create && f.tracked.value === f.tracked.defaultValue) extras.spent = byId(draft.id).spent;
@@ -1096,6 +1149,7 @@
       evening: M.isDate(when) && f.evening.checked,
       deadline: f.deadline.value,
       repeat: f.repeat.value,
+      cycle: modules.sc.rule(form, when),
       monthDay: when === draft.when ? draft.monthDay : 0,
       projectId: f.projectId.value,
       tags: f.tags.value
@@ -1108,11 +1162,12 @@
     const next = { ...state, tasks };
     let message = create ? 'Task added' : 'Changes saved';
     if (!task.completed && !M.list(next, view, date).some((t) => t.id === task.id))
-      message = 'Saved to ' + (labels[task.when] || pretty(task.when));
+      message = L.t('Saved to {date}', {date:L.t(labels[task.when]) || pretty(task.when)});
     collapsed.delete(task.evening ? 'This Evening' : 'Daytime');
     collapsed.delete('Tasks');
     collapsed.delete(eventDate(task));
     if (save(next, message)) {
+      modules.sc.savePlace(task, place);
       closeDialog(true);
       (
         main.querySelector('[data-action=edit][data-id="' + task.id + '"]') ||
@@ -1223,22 +1278,33 @@
         : '') + (matches.length ? '<div class="caption">Tasks · ' + matches.length + '</div>' : '');
     appendResults(false);
     if (!result.children.length) result.innerHTML = '<p class="muted">No matching tasks or projects.</p>';
+    L.decorate(result);
     result.scrollTop = 0;
   }
+  window.addEventListener('dayfold:language', () => {
+    calendars.clear();
+    render();
+    if (modal.querySelector('[data-day-language]')) {
+      settings();
+      modal.querySelector('[data-day-language]')?.focus();
+    }
+  });
   function settings() {
     const samples = state.tasks.some((t) => t.sample) || state.projects.some((p) => p.sample);
     openDialog(
       'settings',
       'Settings',
       `
- <section><h3>Appearance & sidebar</h3><div class="actions">${button('st-appearance', 'Customize', 'sliders', 'secondary')}${button('st-commands', 'Commands', 'commands', 'secondary')}</div></section>
+ <section><h3>Appearance & sidebar</h3><label class="day-language">Language on this device<select data-day-language></select></label><div class="actions">${button('st-appearance', 'Customize', 'sliders', 'secondary')}${button('st-commands', 'Commands', 'commands', 'secondary')}</div></section>
  <section id="account-card">${preferences.accountCard()}</section>
  <section id="alerts-card">${preferences.alertsCard()}</section>
+ <section><h3>Workspace</h3><div class="actions">${button('v4-privacy','Privacy & history','lock','secondary')}${button('v4-compact','Today widget','today','secondary')}</div></section>
+ <section><h3>Connected services</h3><div class="actions">${button('connections', 'Calendars & sharing', 'calendar', 'secondary')}${button('membership', 'Membership', 'lock', 'secondary')}</div></section>
  <section><h3>Backups</h3><p>Export the entire planner, including attachments. Import replaces tasks, projects, habits, goals, reports and settings.</p>
  <div class="actions">${button('export', 'Export backup', 'download', 'secondary')}${button('import', 'Import backup', 'upload', 'secondary')}</div>
  <input id="import" type="file" accept=".json,application/json" hidden></section>
  ${samples ? `<section><h3>Sample planner</h3><p>Remove the example tasks and unused sample projects. Tasks you created or edited will stay.</p>${button('remove-samples', 'Clear sample data', 'trash', 'secondary danger')}</section>` : ''}
- <section><h3>Dayfold 3.0</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
+ <section><h3>Dayfold 4.0</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
     );
   }
   function help() {
@@ -1279,10 +1345,15 @@
     if (!file) return;
     const originalDB = db,
       originalState = state;
-    if (file.size > 15 * 1024 * 1024) throw new Error('This backup exceeds 15 MB.');
+    if (file.size > 96 * 1024 * 1024) throw new Error('This backup exceeds 96 MB.');
     let incoming;
     try {
-      incoming = M.validate(JSON.parse(await file.text()));
+      const raw=JSON.parse(await file.text());
+      if(raw?.format==='dayfold-encrypted'){
+        modules.v4.importArchive(raw);
+        return;
+      }
+      incoming = M.validate(raw);
     } catch {
       throw new Error('This file is not a valid Dayfold backup. Your planner is unchanged.');
     }
@@ -1314,7 +1385,7 @@
     }
   }
   function removeSamples() {
-    if (!confirm('Remove the example tasks and unused example projects?')) return;
+    if (!confirm(L.t('Remove the example tasks and unused example projects?'))) return;
     const tasks = M.unlinkMissing(state.tasks.filter((t) => !t.sample));
     const projects = state.projects
       .filter((p) => !p.sample || tasks.some((t) => t.projectId === p.id))
@@ -1454,7 +1525,7 @@
           M.toggle(state, id, date),
           t.completed
             ? 'Task reopened'
-            : t.repeat !== 'none' && !t.nextId
+            : t.repeat !== 'none' && !t.nextId && M.nextDate(t, date)
               ? 'Completed · Next occurrence scheduled'
               : 'Task completed',
         );
@@ -1496,7 +1567,7 @@
         );
         break;
       case 'trash':
-        if (dirty() && !confirm('Discard unsaved edits and move this task to Trash?')) break;
+        if (dirty() && !confirm(L.t('Discard unsaved edits and move this task to Trash?'))) break;
         if (changeTask(id, { deleted: date }, 'Task moved to trash') && modal.open) closeDialog(true);
         break;
       case 'restore':
@@ -1506,7 +1577,7 @@
       case 'empty-trash':
         if (
           confirm(
-            a === 'permanent' ? 'Delete this task permanently?' : 'Permanently delete all tasks in Trash?',
+            L.t(a === 'permanent' ? 'Delete this task permanently?' : 'Permanently delete all tasks in Trash?'),
           )
         ) {
           if (
@@ -1530,7 +1601,7 @@
         editProject(id);
         break;
       case 'delete-project':
-        if (confirm('Delete this project? Its tasks will stay in the planner without a project.')) {
+        if (confirm(L.t('Delete this project? Its tasks will stay in the planner without a project.'))) {
           if (
             save(
               {
@@ -1557,12 +1628,19 @@
       case 'search':
         search();
         break;
+      case 'connections':
+        Promise.resolve(modules.cn.open()).catch(report);
+        break;
+      case 'membership':
+        Promise.resolve(modules.mb.open()).catch(report);
+        break;
       case 'settings':
         settings();
         break;
       case 'open-reminder':
         if (modal.open && !closeDialog()) break;
-        pendingTask = toastTask;
+        pendingTask = toastTask?.id;
+        pendingNotice = DayReminders.route(toastTask);
         openReminder();
         break;
       case 'help':

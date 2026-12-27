@@ -7,10 +7,12 @@ function appServer() {
   // Only serve the app shell. No URL from a request reaches the filesystem.
   const files = new Map();
   const types = {
-    'text/html': ['index.html'],
-    'text/css': ['styles.css', 'studio.css', 'boards.css', 'rhythm.css', 'assistant.css'],
+    'text/html': ['index.html','calendar-auth.html'],
+    'text/css': ['styles.css', 'studio.css', 'boards.css', 'rhythm.css', 'assistant.css','scheduling.css','connections.css','membership.css','controls.css'],
     'text/javascript': [
       'model.js',
+      'history.js','controls.js','language.js',
+      'scheduling.js','connections.js','calendar-auth.js','membership.js','vault.js','live.js','vendor/pack.js','vendor/realtime.js',
       'studio.js',
       'boards.js',
       'rhythm.js',

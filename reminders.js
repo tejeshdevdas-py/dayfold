@@ -113,7 +113,7 @@
           const tx = db.transaction('sent', 'readwrite');
           const store = tx.objectStore('sent');
           store.delete(IDBKeyRange.upperBound([cutoff]));
-          const key = [item.at, item.id];
+          const key = [item.at, item.id, item.source || ''];
           const lookup = store.get(key);
           let fresh = false;
           lookup.onsuccess = () => {
@@ -134,7 +134,7 @@
   }
 
   async function claim(item) {
-    const key = item.id + ':' + item.at;
+    const key = (item.source || '') + ':' + item.id + ':' + item.at;
     if (delivered.has(key)) return false;
     const cutoff = Date.now() - 1440 * minute;
     for (const [id, at] of delivered) if (at < cutoff) delivered.delete(id);
@@ -147,21 +147,63 @@
     return true;
   }
 
-  function options(item) {
+  // Match a push to the active subscription without putting its private
+  // endpoint into a URL, a notification, or the database of delivery receipts.
+  async function pushSource(endpoint) {
+    if (!endpoint || !globalThis.crypto?.subtle) return '';
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+    return 'p' + Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('');
+  }
+  const actions = [
+    { action: 'snooze', title: 'Snooze 10 min' },
+    { action: 'complete', title: 'Complete' },
+    { action: 'reschedule', title: 'Reschedule' },
+  ];
+  function route(data, action = '') {
+    if (
+      !validId(data?.id) ||
+      !validId(data.source) ||
+      !Number.isSafeInteger(data.at) ||
+      !['time', 'place', 'snooze'].includes(data.kind) ||
+      (action && !actions.some((a) => a.action === action))
+    )
+      return null;
+    const { id, source, at, kind } = data;
+    return { id, source, at, kind, action };
+  }
+  function fromHash(hash) {
+    if (!hash.startsWith('#remind=')) return null;
+    const [id, source, at, kind, action] = hash.slice(8).split('.');
+    return route({ id, source, at: Number(at), kind }, action);
+  }
+  function options(item, interactive = true) {
+    const target = route({ ...item, kind: item.kind || 'time' });
+    const count = globalThis.Notification?.maxActions ?? actions.length;
     return {
-      body: 'Dayfold reminder',
+      body:
+        item.kind === 'place'
+          ? 'Location reminder'
+          : item.kind === 'snooze'
+            ? 'Snoozed reminder'
+            : 'Dayfold reminder',
       icon: scope && new URL('icon-192.png', scope).href,
-      tag: 'dayfold:' + item.id + ':' + item.at,
+      tag: 'dayfold:' + (item.source ? item.source + ':' : '') + item.id + ':' + item.at,
       renotify: false,
       timestamp: item.at,
-      data: { id: item.id },
+      data: target || { id: item.id },
+      ...(interactive && target && count ? { actions: actions.slice(0, count) } : {}),
     };
   }
 
   // Call update(state) after loading or changing the planner. Pass null to
   // cancel all timers, or stop() to permanently remove the event listeners.
   // onDue is the fallback when the native notification API is unavailable.
-  function create({ onDue = () => {}, onOpen = () => {}, background = () => false } = {}) {
+  function create({
+    onDue = () => {},
+    onOpen = () => {},
+    background = () => false,
+    source = () => '',
+  } = {}) {
     const worker = globalThis.navigator?.serviceWorker;
     const native = () => globalThis.Notification?.permission === 'granted';
     let timer,
@@ -170,8 +212,16 @@
       current = new Map(),
       stopped = false;
 
-    async function deliver(item) {
-      if (!(await claim(item))) return;
+    async function deliver(item, stillCurrent = () => current.get(item.kind + ':' + item.id) === item) {
+      let owner;
+      try {
+        owner = await source();
+      } catch {
+        // A storage error must not suppress a reminder. A plain notification
+        // can still open the task, but cannot offer any mutation controls.
+      }
+      const latest = owner ? { ...item, source: owner } : item;
+      if (!stillCurrent() || !(await claim(latest))) return;
       let registration;
       if (native() && worker) {
         try {
@@ -181,18 +231,17 @@
         }
       }
       // The task may have changed or been cancelled while awaiting storage.
-      const latest = current.get(item.id);
-      if (!latest || latest.at !== item.at || !due(latest)) return;
+      if (!stillCurrent() || stopped || !due(latest)) return;
       if (native()) {
         try {
           if (registration?.active && registration.scope === scope && registration.showNotification) {
             await registration.showNotification(latest.title, options(latest));
           } else {
-            const notice = new Notification(latest.title, options(latest));
+            const notice = new Notification(latest.title, options(latest, false));
             notice.onclick = () => {
               notice.close();
               globalThis.focus?.();
-              if (!stopped) onOpen(latest.id);
+              if (!stopped && stillCurrent()) onOpen(latest.id, route(latest));
             };
           }
           return;
@@ -209,27 +258,47 @@
       const now = Date.now(),
         delay = native() && globalThis.navigator?.onLine !== false && background() ? pushWait : 0,
         deliveries = [];
-      while (cursor < pending.length && pending[cursor].at + delay <= now) {
+      const deadline = (item) => item.at + (item.kind === 'time' ? delay : 0);
+      if (pending.some((item, i) => i >= cursor && item.kind !== 'time')) {
+        const remaining = pending.slice(cursor).sort((a, b) => deadline(a) - deadline(b));
+        pending = remaining;
+        cursor = 0;
+      }
+      const next = () => deadline(pending[cursor]);
+      while (cursor < pending.length && next() <= now) {
         const item = pending[cursor++];
         if (due(item, now)) deliveries.push(deliver(item));
       }
       if (cursor < pending.length) {
         // Periodic rechecks also cover clock changes and long scheduled delays.
-        timer = setTimeout(check, Math.min(minute, pending[cursor].at + delay - now));
+        timer = setTimeout(check, Math.min(minute, next() - now));
       }
       return Promise.all(deliveries);
     }
 
-    function update(state) {
+    function update(state, extras = []) {
       if (stopped) return;
-      pending = state ? plan(state) : [];
-      current = new Map(pending.map((item) => [item.id, item]));
+      pending = state ? plan(state).map((t) => ({ ...t, kind: 'time' })) : [];
+      pending.push(...extras);
+      const previous = current;
+      current = new Map();
+      pending = pending.map((item) => {
+        const key = item.kind + ':' + item.id,
+          old = previous.get(key);
+        const event = old?.at === item.at && old.title === item.title ? old : item;
+        current.set(key, event);
+        return event;
+      });
+      if (extras.length) pending.sort((a, b) => a.at - b.at);
       cursor = 0;
       return check();
     }
 
     function receive({ data }) {
-      if (data?.type === 'dayfold:task' && validId(data.id)) onOpen(data.id);
+      if (data?.type === 'dayfold:task' && validId(data.id)) {
+        const target = route(data, data.action);
+        if (!data.source || target) onOpen(data.id, target);
+      }
     }
 
     function stop() {
@@ -247,10 +316,23 @@
     globalThis.addEventListener?.('offline', check);
     globalThis.document?.addEventListener('visibilitychange', check);
     worker?.addEventListener('message', receive);
-    return { update, check, stop };
+    return { update, check, stop, deliver };
   }
 
-  const api = Object.freeze({ zone, epoch, plan, create, validId, valid, due, claim, options });
+  const api = Object.freeze({
+    zone,
+    epoch,
+    plan,
+    create,
+    validId,
+    valid,
+    due,
+    claim,
+    options,
+    pushSource,
+    route,
+    fromHash,
+  });
   globalThis.DayReminders = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

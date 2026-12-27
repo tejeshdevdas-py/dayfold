@@ -7,7 +7,7 @@
     <meta name="description" content="A private, offline daily planner for tasks and projects." />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' https://*.supabase.co; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'"
+      content="default-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://www.googleapis.com https://login.microsoftonline.com https://graph.microsoft.com; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'"
     />
     <title>Today · Dayfold</title>
     <link rel="icon" href="./mark.svg" />
@@ -17,6 +17,16 @@
     <link rel="stylesheet" href="./boards.css" />
     <link rel="stylesheet" href="./rhythm.css" />
     <link rel="stylesheet" href="./assistant.css" />
+    <link rel="stylesheet" href="./scheduling.css" />
+    <link rel="stylesheet" href="./connections.css" />
+    <link rel="stylesheet" href="./membership.css" />
+    <link rel="stylesheet" href="./controls.css" />
+    <script defer src="./history.js"></script>
+    <script defer src="./language.js"></script>
+    <script defer src="./controls.js"></script>
+    <script defer src="./vendor/pack.js"></script>
+    <script defer src="./vault.js"></script>
+    <script defer src="./live.js"></script>
     <script defer src="./model.js"></script>
     <script defer src="./store.js"></script>
     <script defer src="./config.js"></script>
@@ -31,6 +41,9 @@
     <script defer src="./boards.js"></script>
     <script defer src="./rhythm.js"></script>
     <script defer src="./assistant.js"></script>
+    <script defer src="./scheduling.js"></script>
+    <script defer src="./connections.js"></script>
+    <script defer src="./membership.js"></script>
     <script defer src="./app.js"></script>
   </head>
   <body>

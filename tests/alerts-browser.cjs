@@ -141,16 +141,24 @@ async function native(page, url) {
   assert.equal(shown[0].via, 'worker');
   assert.equal(shown[0].title, title);
   assert.equal(shown[0].options.timestamp, now.getTime());
-  assert.deepEqual(shown[0].options.data, { id });
+  const target = shown[0].options.data;
+  assert.equal(target.id, id);
+  assert.equal(target.kind, 'time');
+  assert.equal(target.at, now.getTime());
+  assert.match(target.source, /^d[a-z0-9-]+$/);
+  assert.deepEqual(
+    shown[0].options.actions.map((a) => a.action),
+    ['snooze', 'complete', 'reschedule'],
+  );
   assert.equal(await prompts(page), 1);
 
   // Simulate the worker's notificationclick handoff to an existing tab.
   const clickNotification = () =>
-    page.evaluate((taskId) => {
+    page.evaluate((target) => {
       navigator.serviceWorker.dispatchEvent(
-        new MessageEvent('message', { data: { type: 'dayfold:task', id: taskId } }),
+        new MessageEvent('message', { data: { type: 'dayfold:task', ...target } }),
       );
-    }, shown[0].options.data.id);
+    }, target);
   await clickNotification();
   assert.equal(await page.locator('#task-title').inputValue(), title);
   assert.equal(await editor(page).locator('[name=reminder]').inputValue(), '0');
@@ -174,6 +182,108 @@ async function native(page, url) {
   assert.equal(await fresh.locator('#task-title').inputValue(), title);
   assert.equal(new URL(fresh.url()).hash, '');
   assert.equal(await prompts(fresh), 0);
+}
+
+async function actions(page, url) {
+  await page.evaluate(() => (Notification.permission = 'granted'));
+  const task = 'Remember this';
+  await createTask(page, task, '11:00', 0);
+  await page.waitForFunction(() => window.alertTest.shown.length === 1);
+  const target = await page.evaluate(() => window.alertTest.shown[0].options.data);
+  const send = (data, action) =>
+    page.evaluate(
+      ({ data, action }) => {
+        navigator.serviceWorker.dispatchEvent(
+          new MessageEvent('message', { data: { ...data, action, type: 'dayfold:task' } }),
+        );
+      },
+      { data, action },
+    );
+  await send({ ...target, source: 'unrelated' }, 'complete');
+  assert.equal(await editor(page).count(), 0);
+  await send({ ...target, at: 1 }, 'complete');
+  assert.equal(await editor(page).count(), 0);
+  await send(target, 'snooze');
+  await page.locator('[data-action=sc-snooze]').click();
+  await page.reload();
+  await page.evaluate(() => (Notification.permission = 'granted'));
+  await page.clock.setFixedTime(new Date(now.getTime() + 600000));
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.waitForFunction(() => window.alertTest.shown.length === 1);
+  const snooze = await page.evaluate(() => window.alertTest.shown[0].options.data);
+  assert.equal(snooze.kind, 'snooze');
+  await send(snooze, 'reschedule');
+  await page.locator('[data-action=sc-reschedule]').click();
+  assert.equal(await editor(page).locator('[name=when]').inputValue(), 'tomorrow');
+  page.once('dialog', (d) => d.accept());
+  await close(page);
+  await page.goto(
+    url + '#remind=' + [snooze.id, snooze.source, snooze.at, snooze.kind, 'complete'].join('.'),
+  );
+  await page.reload();
+  assert.equal(await page.locator('#task-title').inputValue(), task);
+  await page.locator('[data-action=sc-complete]').click();
+  await page.locator('#side [data-view=logbook]').click();
+  await row(page, task).waitFor();
+}
+
+async function locationAndSpeech(page) {
+  await page.evaluate(() => {
+    window.SpeechRecognition = class {
+      start() {
+        queueMicrotask(() =>
+          this.onresult({ results: [[{ transcript: 'Study every Monday and Wednesday at 9am' }]] }),
+        );
+      }
+      abort() {}
+    };
+    window.mockGeo = { watches: 0 };
+    Object.defineProperty(navigator, 'geolocation', {
+      value: {
+        watchPosition(fn) {
+          mockGeo.watches++;
+          mockGeo.fn = fn;
+          return 8;
+        },
+        clearWatch() {
+          mockGeo.fn = null;
+        },
+        getCurrentPosition(fn) {
+          fn({ coords: { latitude: 0.12345, longitude: 10.12345, accuracy: 10 } });
+        },
+      },
+    });
+  });
+  await page.locator('.toolbar [data-action=st-capture]').click();
+  await page.locator('.sc-voice summary').click();
+  await page.locator('[data-action=sc-listen]').click();
+  await page.locator('[data-action=st-review]').click();
+  assert.equal(await page.locator('#task-title').inputValue(), 'Study');
+  assert.equal(await page.locator('[name=recurDay]:checked').count(), 2);
+  await page.locator('[name=recurEvery]').fill('2');
+  await page.locator('.sc-slots summary').click();
+  await page.locator('[data-action=sc-find]').click();
+  await page.locator('[data-action=sc-slot]').first().click();
+  await page.locator('.sc-place summary').click();
+  await page.locator('[name=placeMode]').selectOption('leave');
+  await page.locator('[data-action=sc-locate]').click();
+  assert.equal(await page.evaluate(() => mockGeo.watches), 0);
+  await save(page);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('dayfold.v1')));
+  assert.equal(saved.tasks.find((t) => t.title === 'Study').cycle.every, 2);
+  assert.ok(!JSON.stringify(saved).includes('10.12345'));
+  assert.equal(await page.evaluate(() => mockGeo.watches), 1);
+  await page.evaluate(() => {
+    mockGeo.fn({ coords: { latitude: 0.12345, longitude: 10.12345, accuracy: 10 } });
+    mockGeo.fn({ coords: { latitude: 0.12345, longitude: 10.22345, accuracy: 10 } });
+  });
+  await page.locator('#toast.show [data-action=open-reminder]').click();
+  assert.equal(await page.locator('#task-title').inputValue(), 'Study');
+  assert.equal(await page.evaluate(() => mockGeo.fn === null), true);
+  assert.equal(
+    await page.evaluate(() => localStorage.getItem('dayfold.v1.places.v1').includes('10.12345')),
+    false,
+  );
 }
 
 async function pushDelivery(page) {
@@ -274,5 +384,10 @@ test('Dayfold reminder UI in Chromium', async (t) => {
   await run('edit alerts, reload, download calendar and clear time', editAndExport);
   await run('in-app reminders open the correct task without prompting', fallback);
   await run('opt-in notifications and both worker click routes', native);
+  await run('scoped notification actions, snooze persistence and stale click rejection', actions);
+  await run(
+    'dictation, custom intervals, free slots and device-only location reminders',
+    locationAndSpeech,
+  );
   await run('worker and open-tab fallback share receipts, including closed-tab push', pushDelivery);
 });

@@ -282,7 +282,7 @@ test('invalid backups fail before import', () => {
     { completed: true },
     { deleted: 1 },
     { repeat: 'daily' },
-    { repeat: 'yearly', when: date },
+    { repeat: 'fortnight', when: date },
     { nextId: 'a' },
     { monthDay: 32 },
     { tags: [123] },

@@ -3,3 +3,7 @@ project_id = "dayfold"
 [functions.dayfold-reminders]
 # The handler checks a dedicated high-entropy secret sent only by Cron.
 verify_jwt = false
+
+[functions.dayfold-billing]
+# Checks Stripe signatures on webhooks and validates browser tokens with Auth.
+verify_jwt = false

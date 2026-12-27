@@ -29,7 +29,7 @@
       throw new Error('Use the public key starting with sb_publishable_. Never use a secret key.');
     if (vapidKey && !/^B[a-zA-Z0-9_-]{86}$/.test(vapidKey))
       throw new Error('Enter the 87-character public Web Push key or leave it empty.');
-    return { url, publishableKey, vapidKey, google: input.google === true };
+    return { url, publishableKey, vapidKey, google: input.google === true, apple: input.apple === true };
   }
   function lock(operation) {
     if (navigator.locks && location.protocol !== 'file:')
@@ -78,6 +78,11 @@
         managed,
         hasDefault: !!DayfoldConfig.url,
         google: project?.google,
+        apple: project?.apple,
+        userId: account?.id,
+        live: !!account?.online,
+        encrypted: !!account?.sealed,
+        unlocked: !!account?.ring,
         premium: account?.premium === true,
         canPush: !!project?.vapidKey,
         pushEnabled,
@@ -100,12 +105,17 @@
       return errorWithStatus(401, 'Sign in again to continue.');
     }
     function premiumRequired(owner) {
-      if (valid(owner)) owner.premium = false;
+      if (valid(owner)) {
+        owner.premium = false;
+        owner.feed?.close();
+        owner.feed = null;
+        owner.online = false;
+      }
       return Object.assign(new Error('Premium access is required for cloud sync and background alerts.'), {
         code: 'premium',
       });
     }
-    async function rpc(owner, name, args = {}, signal) {
+    async function rpc(owner, name, args = {}, signal, edge = false) {
       if (!valid(owner)) throw sessionError();
       const { data, error } = await auth.getSession();
       if (error || !valid(owner) || data.session?.user.id !== owner.id) throw sessionError();
@@ -115,7 +125,7 @@
       signal?.addEventListener('abort', abort, { once: true });
       try {
         if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
-        const result = await fetch(project.url + '/rest/v1/rpc/' + name, {
+        const result = await fetch(project.url + (edge ? '/functions/v1/' : '/rest/v1/rpc/') + name, {
           method: 'POST',
           headers: {
             apikey: project.publishableKey,
@@ -128,7 +138,7 @@
           cache: 'no-store',
           redirect: 'error',
         });
-        if (result.status === 403 && ['dayfold_read', 'dayfold_write', 'dayfold_subscribe'].includes(name))
+        if (result.status === 403 && ['dayfold_read', 'dayfold_write', 'dayfold_seal', 'dayfold_subscribe'].includes(name))
           throw premiumRequired(owner);
         if (!result.ok)
           throw errorWithStatus(
@@ -152,10 +162,87 @@
         if (access !== true) throw premiumRequired(owner);
         owner.premium = true;
       }
-      return rpc(owner, 'dayfold_read', {}, signal);
+      const result = await rpc(owner, 'dayfold_read', {}, signal);
+      owner.revision = result.revision;
+      if (result.planner?.version === 4) {
+        owner.sealed = true;
+        localStorage.setItem(owner.key + '.sealed', 'yes');
+        result.planner = await DayVault.open(result.planner, owner.ring, owner.id, result.revision);
+      } else if (owner.sealed || localStorage.getItem(owner.key + '.sealed') === 'yes') {
+        throw DayVault.locked();
+      }
+      return result;
+    }
+    async function writeCloud(owner, revision, planner, signal) {
+      if (!valid(owner)) throw sessionError();
+      let result;
+      if (owner.sealed || localStorage.getItem(owner.key + '.sealed') === 'yes') {
+        if (!owner.ring) throw DayVault.locked();
+        const envelope = await DayVault.seal(planner, owner.ring, owner.id, revision+1);
+        result = await rpc(owner,'dayfold_seal',{ expected_revision: revision, envelope },signal);
+      } else {
+        const compact = globalThis.DayStore.compact?.(planner) || planner;
+        result = await rpc(owner,'dayfold_write',{ expected_revision: revision, new_planner: compact },signal);
+      }
+      if (result?.ok) owner.revision = result.revision;
+      return result;
+    }
+    async function unlock(passphrase, enable = false) {
+      const owner=account;
+      if(!owner?.premium || signingOut) throw new Error('Sign in to a Premium account first.');
+      const result=await rpc(owner,'dayfold_read');
+      if (enable) {
+        if(!owner.active || status.state!=='synced' || !result.planner || result.planner.version!==1 ||
+          comparable(result.planner)!==comparable(getStore(owner.key).load()))
+          throw new Error('Wait for a fully synced planner before enabling encryption.');
+        const ring=await DayVault.derive(passphrase);
+        const envelope=await DayVault.seal(result.planner,ring,owner.id,result.revision+1);
+        if(!valid(owner)||signingOut) throw sessionError();
+        const saved=await rpc(owner,'dayfold_seal',{expected_revision:result.revision,envelope});
+        if(!saved.ok) throw new Error('The planner changed. Sync and retry.');
+        owner.ring=ring;
+      } else {
+        if(result.planner?.version!==4) throw new Error('No encrypted snapshot was found.');
+        const ring=await DayVault.derive(passphrase,result.planner.salt);
+        DayModel.validate(await DayVault.open(result.planner,ring,owner.id,result.revision));
+        if(!valid(owner)||signingOut) throw sessionError();
+        owner.ring=ring;
+      }
+      owner.sealed=true;
+      localStorage.setItem(owner.key+'.sealed','yes');
+      await engine.run();
+    }
+    async function versions(wanted = null) {
+      const owner=account;
+      if(!owner?.ring) throw DayVault.locked();
+      const data=await rpc(owner,'dayfold_versions',{wanted});
+      if(wanted===null)return data;
+      return DayModel.validate(await DayVault.open(data,owner.ring,owner.id,wanted));
+    }
+    function live(owner) {
+      if(owner.feed || !globalThis.DayLive || !globalThis.WebSocket || !owner.premium ||
+        (managed && !DayfoldConfig.realtime) ||
+        !/^[0-9a-f-]{36}$/i.test(owner.id) || !owner.active) return;
+      owner.feed=DayLive.watch({
+        project,id:owner.id,
+        token:async()=>{
+          const {data}=await auth.getSession();
+          return valid(owner)&&data.session?.user.id===owner.id ? data.session.access_token : null;
+        },
+        connected:online=>{
+          if(!valid(owner))return;
+          owner.online=online;
+          update();
+          if(online&&status.state==='synced')engine.run();
+        },
+        change:revision=>{
+          if(valid(owner)&&revision>owner.revision && !['consent','conflict','locked'].includes(status.state))engine.run();
+        }
+      });
     }
     async function exportCloud() {
       const planner = await rpc(account, 'dayfold_export');
+      if (planner?.version===4) return rpc(account,'dayfold_archive');
       return planner === null ? null : DayModel.validate(planner);
     }
     function activate(owner) {
@@ -165,6 +252,7 @@
     }
     function detach() {
       const previous = account;
+      if (previous) { previous.feed?.close(); previous.ring=null; }
       account = undefined;
       if (previous && localStorage.getItem(previous.key + '.push') === 'yes') {
         const endpoint = localStorage.getItem(previous.key + '.endpoint');
@@ -192,7 +280,7 @@
     function sessionChanged(session) {
       if (signingOut) return;
       const user = session?.user;
-      if (account && user?.id === account.id) return;
+      if (account && user?.id === account.id) {account.feed?.update(session.access_token); return;}
       if (account) detach();
       if (!user) return;
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(user.id)) throw sessionError();
@@ -208,8 +296,7 @@
         read,
         validate: DayModel.validate,
         fetchRemote: (signal) => readCloud(owner, signal),
-        writeRemote: (revision, planner, signal) =>
-          rpc(owner, 'dayfold_write', { expected_revision: revision, new_planner: planner }, signal),
+        writeRemote: (revision, planner, signal) => writeCloud(owner, revision, planner, signal),
         apply: (next, expected, signal) =>
           lock(() => {
             if (!valid(owner) || signal.aborted || busy()) return false;
@@ -226,6 +313,11 @@
             owner.synced = localStorage.getItem(key);
             localStorage.setItem(key + '.linked', 'yes');
             activate(owner);
+            live(owner);
+          } else if(s.state==='locked') {
+            owner.feed?.close();
+            owner.feed=null;
+            owner.online=false;
           }
           if (s.state === 'synced' || s.state === 'locked') reconcilePush(owner);
           update();
@@ -315,8 +407,11 @@
       if (account) return;
       autoPrompt = true;
       let response;
-      if (google && project.google)
-        response = await auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirect() } });
+      if (google) {
+        const provider=google===true?'google':google;
+        if (!['google','apple'].includes(provider)||project[provider]!==true) throw new Error('Provider unavailable.');
+        response = await auth.signInWithOAuth({ provider, options: { redirectTo: redirect() } });
+      }
       else if (token) response = await auth.verifyOtp({ email, token, type: 'email' });
       else response = await auth.signInWithOtp({ email, options: { emailRedirectTo: redirect() } });
       if (response.error) {
@@ -357,6 +452,7 @@
     function onClose() {
       if (!account) return;
       if (!account.active && localStorage.getItem(account.key + '.linked') === 'yes') activate(account);
+      if (status.state === 'synced') live(account);
       if (status.state === 'pending') engine?.run();
     }
     function applicationKey() {
@@ -531,10 +627,14 @@
               return true;
             localStorage.removeItem(timerKey);
             localStorage.removeItem(owner.key + '.linked');
+            localStorage.removeItem(owner.key + '.places.v1');
             localStorage.removeItem(owner.key);
             return false;
           });
-          if (!kept) await DaySync.forget(owner.key);
+          if (!kept) {
+            await DaySync.forget(owner.key);
+            await globalThis.DayHistory?.clear(owner.key).catch(()=>onNotice('Could not clear local version history.'));
+          }
           return { kept };
         } finally {
           // Only show the guest workspace after cleanup. Otherwise reloading
@@ -547,6 +647,16 @@
     }
     return {
       current,
+      unlock,
+      versions,
+      rpc: (name,args={})=>{
+        if(!['dayfold_shared','dayfold_membership','dayfold_admin'].includes(name)) throw new Error('Unknown action.');
+        return rpc(account,name,args);
+      },
+      invoke: (name,args={})=>{
+        if(name!=='dayfold-billing') throw new Error('Unknown service.');
+        return rpc(account,name,args,undefined,true);
+      },
       start,
       configure,
       signIn,

@@ -46,6 +46,7 @@ async function launch(t) {
 
 // Keep both deployment modes isolated from live services and config.js.
 async function mockCloud(ctx, app, defaults, handle) {
+  await ctx.routeWebSocket(/^wss:/, ws => ws.close());
   const local = new URL(app).origin;
   await ctx.route(app + 'config.js', (route) =>
     route.fulfill({

@@ -176,7 +176,7 @@ function renderConfig(target, key, vapidKey) {
   return (
     '// Public client settings only. Private credentials belong in Supabase Vault.\n' +
     'globalThis.DayfoldConfig = Object.freeze(' +
-    JSON.stringify(safe, null, 2) +
+    JSON.stringify({ ...safe, realtime: true }, null, 2) +
     ');\n'
   );
 }

@@ -1,7 +1,7 @@
 'use strict';
 
 // Bump for every release that changes the application shell.
-const VERSION = '3.0.2';
+const VERSION = '4.0.0';
 if (typeof importScripts === 'function') importScripts('./reminders.js', './push.js');
 const SCOPE = self.registration.scope;
 const PREFIX = 'dayfold:' + encodeURIComponent(SCOPE) + ':';
@@ -10,6 +10,9 @@ const INDEX = new URL('index.html', SCOPE).href;
 const ASSETS = new Set(
   [
     'index.html',
+    'controls.js','controls.css','history.js','language.js',
+    'scheduling.css','connections.css','membership.css',
+    'scheduling.js','connections.js','calendar-auth.js','calendar-auth.html','membership.js','vault.js','live.js','vendor/pack.js','vendor/realtime.js',
     'styles.css',
     'studio.css',
     'boards.css',
