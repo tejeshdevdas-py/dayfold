@@ -1,0 +1,23 @@
+{
+  "name": "dayfold-planner",
+  "version": "1.0.0",
+  "description": "A local-first daily planner for tasks, checklists and projects",
+  "license": "MIT",
+  "private": true,
+  "repository": "github:tejeshdevdas-py/dayfold",
+  "homepage": "https://tejeshdevdas-py.github.io/dayfold/",
+  "scripts": {
+    "start": "node tools/serve.cjs",
+    "test": "node --test tests/*.test.cjs",
+    "test:browser": "node tests/browser.cjs",
+    "test:accessibility": "node tests/accessibility.cjs",
+    "test:endurance": "node tests/endurance.cjs",
+    "benchmark": "node tools/model-benchmark.cjs",
+    "tune": "node tools/tune.cjs"
+  },
+  "engines": { "node": ">=22" },
+  "devDependencies": {
+    "axe-core": "4.14.1",
+    "playwright": "1.62.1"
+  }
+}

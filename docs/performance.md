@@ -1,0 +1,30 @@
+# Performance checks
+
+Dayfold indexes tasks and projects once per saved snapshot. It also caches view membership and date formatters, limits initial rendering and appends tasks as they approach the viewport. Search scans an index of all active and completed tasks, including rows that have yet to render.
+
+## 100 rendering configurations
+
+[Raw trials](tuning.jsonl) cover all combinations of five initial list sizes, five scroll batch sizes and four search result sizes. Each configuration ran three times. The five lowest median scores ran nine more times each. The selected configuration, iteration 92, starts with 32 tasks and adds 16 at a time. Search displays 12 results before offering more.
+
+Each run used a synthetic planner with 1,200 tasks across 12 projects. The test switched to Anytime, reached row 124, opened search, filtered results, reached result 46 and located the last task by title. It also loaded every group in Today and checked ordering, duplicates, the 816 expected task IDs by count and the 136 evening rows. The score adds synchronous interaction times plus the slowest append in each trial to discourage large pauses.
+
+## Before and after
+
+A separate nine-run check compared the selected configuration with the earlier build that constructed all rows immediately. Measurements are median elapsed milliseconds for synthetic browser actions through forced layout in headless Chrome 159 on Windows at 1280 × 800. They exclude network and display paint. Hardware and browser load affect the results.
+
+| Operation | Earlier build | Selected build |
+| --- | ---: | ---: |
+| Switch to Anytime | 185.6 ms | 7.4 ms |
+| Load additional rows to reach task 124 | 0 ms | 17.2 ms |
+| Open search | 143.7 ms | 13.7 ms |
+| Filter by partial title | 11.9 ms | 0.7 ms |
+| Load additional results to reach result 46 | 0 ms | 1.9 ms |
+| Locate the final task by title | 1.0 ms | 0.4 ms |
+
+The earlier build had already paid the cost of constructing every row on view entry. The separate append measurements show the cost of reaching deeper rows with the new implementation. The last two records in the [trial log](tuning.jsonl) describe the preselection settings and the earlier build during tuning. [The follow-up log](verification.jsonl) records the table above.
+
+## Repeat the experiment
+
+Install the development dependencies and browser as described in the README. Run `npm run tune` to exercise all 100 configurations locally. It uses a temporary loopback server and a fresh browser context. Candidate code exists only in the test browser. Set `VERIFY_ONLY=1` to measure the current build alone. An optional directory argument containing an earlier compatible `app.js` and `model.js` enables a paired comparison.
+
+Run `npm run benchmark` for a separate, deterministic model workload. It validates 100 generated planners with 500 to 8,000 tasks each and evaluates ten list views per planner. Pass a compatible baseline model file with `npm run benchmark -- path/to/model.js` to verify every normalized snapshot and the ordered task IDs from all 1,000 lists. The release comparison used Node 26.12.1 and matched across 310,000 tasks.

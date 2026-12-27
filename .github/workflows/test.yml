@@ -1,0 +1,25 @@
+name: Test Dayfold
+on: [push, pull_request]
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npx playwright install --with-deps chromium firefox webkit
+      - run: npm run test:accessibility
+      - run: npm run test:browser
+      - run: npm run test:endurance
+      - run: BROWSER=firefox npm run test:browser
+      - run: BROWSER=webkit npm run test:browser

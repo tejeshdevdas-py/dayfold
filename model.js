@@ -1,0 +1,306 @@
+// Dayfold's data model. It has no dependency on the document or local storage.
+(() => {
+  'use strict';
+
+  const DAY = 86_400_000;
+  const monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  const datePattern = /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
+  const repeats = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+  const buckets = ['inbox', 'anytime', 'someday'];
+  const pad = (n) => String(n).padStart(2, '0');
+
+  function today() {
+    const now = new Date();
+    return [String(now.getFullYear()).padStart(4, '0'), pad(now.getMonth() + 1), pad(now.getDate())].join(
+      '-',
+    );
+  }
+
+  // Only today() reads the local clock. Calendar arithmetic uses UTC midnight
+  // so a date stays a date even when a daylight-saving transition intervenes.
+  function isDate(value) {
+    // Validate without constructing Date objects for every task in each view.
+    if (typeof value !== 'string' || value.length !== 10 || !datePattern.test(value)) return false;
+    const day = Number(value.slice(8));
+    if (day <= 28) return true;
+    const month = Number(value.slice(5, 7));
+    if (month !== 2 || day !== 29) return day <= monthLengths[month - 1];
+    const year = Number(value.slice(0, 4));
+    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  }
+
+  function addDays(date, count) {
+    if (!isDate(date) || !Number.isSafeInteger(count))
+      throw new RangeError('Expected a date and a whole number of days.');
+    const result = Date.parse(date) + count * DAY;
+    if (result < Date.parse('0001-01-01') || result > Date.parse('9999-12-31')) {
+      throw new RangeError('Date outside the supported range.');
+    }
+    return new Date(result).toISOString().slice(0, 10);
+  }
+
+  function newId() {
+    if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID();
+    if (typeof require === 'function') return require('node:crypto').randomUUID();
+    // getRandomValues is also available on local network HTTP origins.
+    const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
+  }
+
+  function check(condition, name) {
+    if (!condition) throw new TypeError('Invalid ' + name + '.');
+  }
+
+  function record(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+
+  function id(value) {
+    check(typeof value === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(value), 'ID');
+    return value;
+  }
+
+  function text(value, limit, field, required = false) {
+    check(typeof value === 'string' && value.length <= limit && (!required || value.trim()), field);
+    return value;
+  }
+
+  function flag(value, field) {
+    check(typeof value === 'boolean', field);
+    return value;
+  }
+
+  function cleanTags(tags) {
+    if (!tags.length) return [];
+    const labels = tags.map((tag) => text(tag, 80, 'tag', true).trim());
+    return labels.length === 1 ? labels : [...new Set(labels)];
+  }
+
+  // A new draft may have a blank title. Saved tasks must have an ID and title.
+  function task(fields = {}) {
+    check(record(fields), 'task');
+    const {
+      id: taskId = newId(),
+      title = '',
+      notes = '',
+      projectId = '',
+      tags = [],
+      checklist = [],
+      when = 'inbox',
+      evening = false,
+      time = '',
+      deadline = '',
+      repeat = 'none',
+      completed = '',
+      deleted = '',
+      sample = false,
+      nextId = '',
+      monthDay = 0,
+    } = fields;
+    const scheduled = !buckets.includes(when);
+    check(!scheduled || isDate(when), 'schedule');
+    check(deadline === '' || isDate(deadline), 'deadline');
+    check(completed === '' || isDate(completed), 'completion date');
+    check(deleted === '' || isDate(deleted), 'deletion date');
+    check(typeof time === 'string' && (time === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(time)), 'time');
+    check(repeats.includes(repeat), 'repeat interval');
+    check(Number.isInteger(monthDay) && monthDay >= 0 && monthDay <= 31, 'monthly repeat day');
+    check(Array.isArray(tags) && tags.length <= 100, 'tags');
+    check(Array.isArray(checklist) && checklist.length <= 1000, 'checklist');
+
+    return {
+      id: id(taskId),
+      title: text(title, 500, 'task title').trim(),
+      notes: text(notes, 50000, 'notes'),
+      projectId: projectId === '' ? '' : id(projectId),
+      tags: cleanTags(tags),
+      checklist: checklist.map((item) => {
+        check(record(item), 'checklist item');
+        return {
+          text: text(item.text, 500, 'checklist text', true).trim(),
+          done: flag(item.done, 'checklist status'),
+        };
+      }),
+      when: when === 'inbox' && projectId ? 'anytime' : when,
+      evening: flag(evening, 'evening status'),
+      time,
+      deadline,
+      repeat: scheduled ? repeat : 'none',
+      completed,
+      deleted,
+      sample: flag(sample, 'sample status'),
+      nextId: nextId === '' ? '' : id(nextId),
+      monthDay: repeat === 'monthly' && scheduled ? monthDay : 0,
+    };
+  }
+
+  // Rebuild every object from known fields. Invalid backups must fail as a
+  // whole, before the caller replaces any existing tasks or preferences.
+  function validate(state) {
+    check(record(state) && state.version === 1, 'backup version');
+    check(Array.isArray(state.projects) && Array.isArray(state.tasks), 'backup contents');
+    const ids = new Set();
+    const projectIds = new Set();
+    function unique(value) {
+      check(!ids.has(value), 'duplicate ID');
+      ids.add(value);
+      return value;
+    }
+
+    const projects = state.projects.map((project) => {
+      check(record(project), 'project');
+      const { name, color, sample = false } = project;
+      check(typeof color === 'string' && /^#[a-fA-F0-9]{6}$/.test(color), 'project color');
+      projectIds.add(unique(id(project.id)));
+      return {
+        id: project.id,
+        name: text(name, 100, 'project name', true).trim(),
+        color,
+        sample: flag(sample, 'sample status'),
+      };
+    });
+
+    const tasks = state.tasks.map((item) => {
+      check(record(item), 'task');
+      check(item.id !== undefined, 'ID');
+      const clean = task(item);
+      unique(clean.id);
+      check(clean.title, 'task title');
+      check(!clean.projectId || projectIds.has(clean.projectId), 'project reference');
+      check(clean.nextId !== clean.id, 'recurrence reference');
+      check(item.repeat === undefined || item.repeat === clean.repeat, 'unscheduled repetition');
+      return clean;
+    });
+
+    const { settings = {} } = state;
+    check(record(settings), 'settings');
+    const preferences = {};
+    for (const [key, value] of Object.entries(settings)) {
+      check(
+        /^[a-zA-Z][a-zA-Z0-9_-]{0,127}$/.test(key) && !['prototype', 'constructor'].includes(key),
+        'setting name',
+      );
+      check(
+        typeof value === 'boolean' || typeof value === 'string' || Number.isFinite(value),
+        'setting value',
+      );
+      preferences[key] = value;
+    }
+    return { version: 1, projects, tasks, settings: preferences };
+  }
+
+  function active(item) {
+    return !item.deleted && !item.completed;
+  }
+
+  function list({ tasks }, view, date = today()) {
+    check(isDate(date), 'view date');
+    switch (view) {
+      case 'trash':
+        return tasks.filter((t) => t.deleted);
+      case 'logbook':
+        return tasks.filter((t) => !t.deleted && t.completed);
+      case 'all':
+        return tasks.filter(active);
+      case 'inbox':
+      case 'someday':
+        return tasks.filter((t) => active(t) && t.when === view);
+      case 'anytime':
+        return tasks.filter(
+          (t) => active(t) && (t.when === 'anytime' || (t.when <= date && isDate(t.when))),
+        );
+      case 'today':
+        return tasks.filter(
+          (t) => active(t) && ((t.deadline && t.deadline <= date) || (t.when <= date && isDate(t.when))),
+        );
+      case 'upcoming':
+        return tasks.filter(
+          (t) =>
+            active(t) &&
+            (!t.deadline || t.deadline > date) &&
+            (isDate(t.when) ? t.when > date : t.deadline),
+        );
+    }
+    if (view.startsWith('project:')) {
+      const projectId = view.slice(8);
+      return tasks.filter((t) => active(t) && t.projectId === projectId);
+    }
+    if (view.startsWith('tag:')) {
+      const tag = view.slice(4);
+      return tasks.filter((t) => active(t) && t.tags.includes(tag));
+    }
+    return [];
+  }
+
+  function nextMonth(after, day) {
+    const monthStart = new Date(after);
+    monthStart.setUTCDate(1);
+    for (let offset = 0; offset <= 1; offset++) {
+      const date = new Date(monthStart);
+      date.setUTCMonth(date.getUTCMonth() + offset + 1, 0);
+      date.setUTCDate(Math.min(day, date.getUTCDate()));
+      const result = date.toISOString().slice(0, 10);
+      if (isDate(result) && result > after) return result;
+    }
+    throw new RangeError('No later month in the supported date range.');
+  }
+
+  function successor(item, date) {
+    // Preserve the original calendar anchor, even after a short month or a
+    // late completion. Early completion must still advance a full interval.
+    const after = date > item.when ? date : item.when;
+    const monthDay = item.monthDay || Number(item.when.slice(8));
+    let when;
+    switch (item.repeat) {
+      case 'daily':
+        when = addDays(after, 1);
+        break;
+      case 'weekdays': {
+        const day = new Date(after).getUTCDay();
+        when = addDays(after, day === 5 ? 3 : day === 6 ? 2 : 1);
+        break;
+      }
+      case 'weekly': {
+        const elapsed = (Date.parse(after) - Date.parse(item.when)) / DAY;
+        when = addDays(after, 7 - (elapsed % 7));
+        break;
+      }
+      case 'monthly':
+        when = nextMonth(after, monthDay);
+        break;
+    }
+    const offset = (Date.parse(when) - Date.parse(item.when)) / DAY;
+    return task({
+      ...item,
+      id: newId(),
+      when,
+      monthDay,
+      completed: '',
+      nextId: '',
+      deadline: item.deadline ? addDays(item.deadline, offset) : '',
+      checklist: item.checklist.map((entry) => ({ ...entry, done: false })),
+    });
+  }
+
+  function toggle(state, taskId, date = today()) {
+    check(isDate(date), 'completion date');
+    const index = state.tasks.findIndex((item) => item.id === taskId);
+    if (index < 0 || state.tasks[index].deleted) return state;
+    const tasks = state.tasks.slice();
+    const current = tasks[index];
+    const updated = { ...current, completed: current.completed ? '' : date };
+    // Keep this marker even after reopening or deleting the next task. It is
+    // a history marker, not a live reference. Edits to later tasks survive.
+    if (updated.completed && updated.repeat !== 'none' && !updated.nextId) {
+      const next = successor(current, date);
+      updated.nextId = next.id;
+      tasks.splice(index + 1, 0, next);
+    }
+    tasks[index] = updated;
+    return { ...state, tasks };
+  }
+
+  const api = Object.freeze({ today, isDate, addDays, task, validate, list, toggle });
+  globalThis.DayModel = api;
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+})();

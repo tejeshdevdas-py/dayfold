@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="A private, offline daily planner for tasks and projects." />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'; manifest-src 'self'"
+    />
+    <title>Today · Dayfold</title>
+    <link rel="icon" href="./mark.svg" />
+    <link rel="apple-touch-icon" href="./icon-192.png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <script defer src="./model.js"></script>
+    <script defer src="./store.js"></script>
+    <script defer src="./icons.js"></script>
+    <script defer src="./seed.js"></script>
+    <script defer src="./app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to tasks</a>
+    <div id="shell">
+      <aside id="side" aria-label="Planner navigation"></aside>
+      <button id="veil" aria-label="Close sidebar" data-action="panel"></button>
+      <main id="main" tabindex="-1"></main>
+    </div>
+    <dialog id="modal" aria-labelledby="modal-title"></dialog>
+    <div id="pop" role="region" aria-label="Options" popover="auto"></div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <noscript>Enable JavaScript to run Dayfold. Your tasks stay on this device.</noscript>
+  </body>
+</html>

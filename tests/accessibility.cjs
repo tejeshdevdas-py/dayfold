@@ -1,0 +1,71 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { once } = require('node:events');
+const test = require('node:test');
+const { chromium } = require('playwright');
+const appServer = require('../tools/serve.cjs');
+
+test('Keyboard navigation, responsive layout and accessibility', async (t) => {
+  const server = appServer().listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const browser = await chromium.launch({ channel: process.env.BROWSER_CHANNEL || undefined });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ reducedMotion: 'reduce' });
+  page.setDefaultTimeout(5000);
+  await page.addInitScript({ path: require.resolve('axe-core/axe.min.js') });
+  await page.goto('http://127.0.0.1:' + server.address().port + '/');
+  await page.evaluate(() => document.fonts.ready);
+  async function audit(label) {
+    const issues = await page.evaluate(async () => {
+      const results = await axe.run();
+      return results.violations.map((v) => [
+        v.id,
+        v.nodes.slice(0, 4).map((n) => [n.target, n.failureSummary]),
+      ]);
+    });
+    assert.deepEqual(issues, [], label);
+  }
+  async function layout() {
+    // Measure scroll containers and text. Row hover backgrounds bleed into the gutter.
+    const wide = await page.evaluate(() =>
+      [...document.querySelectorAll('main,aside,dialog,.task,.task-title')]
+        .filter((e) => e.clientWidth > 0 && e.scrollWidth > e.clientWidth + 1)
+        .map((e) => [e.id || e.className, e.clientWidth, e.scrollWidth]),
+    );
+    assert.deepEqual(wide, [], 'Horizontal overflow');
+  }
+  await t.test('Today', () => audit('Today'));
+  await page.locator('[data-view=upcoming]').press('Enter');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'main');
+  await page.keyboard.press('1');
+  await page.keyboard.press('n');
+  await page.locator('#task-title:focus').waitFor();
+  await t.test('Editor', () => audit('Editor'));
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+k');
+  await page.locator('#query:focus').waitFor();
+  await t.test('Search', () => audit('Search'));
+  await page.keyboard.press('Escape');
+  await page.locator('.toolbar [data-action=view]').click();
+  await t.test('View options', () => audit('View menu'));
+  await page.keyboard.press('Escape');
+  await page.locator('[data-action=settings]').click();
+  await t.test('Settings', () => audit('Settings'));
+  await page.keyboard.press('Escape');
+  for (const width of [1440, 1024, 768, 390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.waitForFunction(
+      () => document.querySelector('#side').inert === matchMedia('(max-width:760px)').matches,
+    );
+    await t.test('Width ' + width, async () => {
+      await layout();
+      await page.locator('.task').first().click();
+      await layout();
+      await page.keyboard.press('Escape');
+    });
+  }
+  await t.test('Mobile Today', () => audit('Mobile Today'));
+  await page.locator('#main [data-action=panel]').click();
+  await t.test('Mobile navigation', () => audit('Mobile navigation'));
+});
