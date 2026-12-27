@@ -360,13 +360,13 @@
             )
             .join('') +
           '<h3>Shared projects</h3><p>Collaborate on a separate task list. Everyone invited must accept before they can edit.</p>' +
-          row(
+          (user.legacy ? '<p>Shared lists require the Dayfold 4 database upgrade. Refresh the app after installation.</p>' : row(
             user.email || 'Dayfold account',
             user.userId ? 'Invitation ID · ' + user.userId : 'Sign in to share projects.',
             user.userId
               ? button('boards', 'View projects')
               : ctx.button('account', 'Sign in', '', 'secondary'),
-          ),
+          )),
       );
     }
     function connect() {

@@ -27,6 +27,7 @@
           ? 'Your cloud planner is encrypted. This tab stays unlocked until you close it or sign out.'
           : 'Enter your passphrase to resume sync. Your local copy remains available.',
           a.unlocked?b('archives','Cloud versions'):b('unlock','Unlock sync',true));
+      else if(a.legacy)security=card('End-to-end encryption','This project is using standard sync. Reload after the Dayfold 4 database upgrade to set up encryption.');
       else security=card('End-to-end encryption',a.active&&a.premium
         ? 'Protect the contents of your personal cloud planner with a passphrase.'
         : 'Connect a Premium planner to encrypt your synced data.',a.active&&a.premium?b('encrypt','Set up encryption'):button('account','Account','','secondary'));
@@ -131,7 +132,14 @@
           if(await c.update(current=>{
             if(current!==version.baseline||scope!==c.scope())throw new Error('Review the backup again.');
             return version.plan;
-          },'Version restored')){preview=null;closeDialog(true);c.go('today')}
+          },'Version restored')){
+            // A reload as soon as the dialog closes must preserve the replaced version.
+            await DayHistory.flush();
+            if (preview===version && scope===c.scope() && el.isConnected) {
+              preview=null;closeDialog(true);c.go('today');
+              if (DayHistory.failed()) c.notify('Version restored. Local backup failed. Export a copy now.');
+            }
+          }
           break;
         }
         case 'compact':{

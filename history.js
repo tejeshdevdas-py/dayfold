@@ -46,6 +46,7 @@
   }
   globalThis.DayHistory={
     record(scope,raw){operation(scope,'add',raw).then(()=>{failure=false},()=>{failure=true})},
+    flush:()=>tail,
     list:scope=>operation(scope,'list'),
     get:async(scope,id)=>DayModel.validate(DayStore.parse(await operation(scope,'get',id))),
     clear:scope=>operation(scope,'clear'),

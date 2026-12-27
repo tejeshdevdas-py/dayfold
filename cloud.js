@@ -81,6 +81,8 @@
         apple: project?.apple,
         userId: account?.id,
         live: !!account?.online,
+        legacy: !!account?.legacy,
+        billing: !managed || DayfoldConfig.billing !== false,
         encrypted: !!account?.sealed,
         unlocked: !!account?.ring,
         premium: account?.premium === true,
@@ -157,7 +159,20 @@
     // also enforce access in PostgreSQL, including changes made by older clients.
     async function readCloud(owner, signal) {
       if (!owner.premium) {
-        const access = await rpc(owner, 'dayfold_premium', {}, signal);
+        let access;
+        // A rolling deployment must not interrupt existing Premium accounts.
+        // Only a valid, authenticated membership response enables v4 services.
+        if (managed && DayfoldConfig.detectUpgrade && !owner.legacy) {
+          try {
+            const membership = await rpc(owner, 'dayfold_membership', {}, signal);
+            if (typeof membership?.premium !== 'boolean') throw sessionError();
+            access = membership.premium;
+          } catch (error) {
+            if (!valid(owner) || signal.aborted) throw error;
+            owner.legacy = true;
+          }
+        }
+        if (access === undefined) access = await rpc(owner, 'dayfold_premium', {}, signal);
         if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
         if (access !== true) throw premiumRequired(owner);
         owner.premium = true;
@@ -220,7 +235,7 @@
       return DayModel.validate(await DayVault.open(data,owner.ring,owner.id,wanted));
     }
     function live(owner) {
-      if(owner.feed || !globalThis.DayLive || !globalThis.WebSocket || !owner.premium ||
+      if(owner.feed || owner.legacy || !globalThis.DayLive || !globalThis.WebSocket || !owner.premium ||
         (managed && !DayfoldConfig.realtime) ||
         !/^[0-9a-f-]{36}$/i.test(owner.id) || !owner.active) return;
       owner.feed=DayLive.watch({

@@ -18,7 +18,7 @@
     "test:alerts": "node tests/alerts-browser.cjs",
     "test:studio": "node tests/studio-browser.cjs && node tests/assistant-browser.cjs && node tests/boards-browser.cjs && node tests/rhythm-browser.cjs",
     "test:database": "node tests/database.cjs",
-    "test:v4": "node tests/sharing.cjs && node tests/connections-browser.cjs && node tests/membership-browser.cjs && node tests/language-browser.cjs && node tests/v4-browser.cjs",
+    "test:v4": "node tests/sharing.cjs && node tests/connections-browser.cjs && node tests/membership-browser.cjs && node tests/language-browser.cjs && node tests/v4-browser.cjs && node tests/realtime-browser.cjs",
     "test:scale": "node tests/scale.cjs",
     "benchmark": "node tools/model-benchmark.cjs",
     "tune": "node tools/tune.cjs"

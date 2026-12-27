@@ -147,7 +147,8 @@
       } else {
         const detail =
           s.state === 'synced'
-            ? 'Changes are saved on this device and in your account. Other devices check for updates when you return to the app and every minute.'
+            ? 'Changes are saved on this device and in your account. ' +
+              (info.live ? 'Live updates are connected.' : 'Dayfold checks for updates when you return to the app and every minute.')
             : s.message;
         main = area(label(info), h(detail || 'Connecting…'), s.state === 'syncing' ? '' : controls);
       }

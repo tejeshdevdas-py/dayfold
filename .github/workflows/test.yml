@@ -26,6 +26,7 @@ jobs:
       - run: npm run test:cloud
       - run: npm run test:alerts
       - run: npm run test:v4
+      - run: node tests/large-browser.cjs
       - run: npm run test:studio
       - run: npm run test:endurance
       - run: BROWSER=firefox npm run test:browser

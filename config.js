@@ -11,6 +11,8 @@ globalThis.DayfoldConfig = Object.freeze(
         google: false,
         apple: false,
         realtime: true,
+        detectUpgrade: true,
+        billing: false,
         teamOnly: true,
       }
     : {},

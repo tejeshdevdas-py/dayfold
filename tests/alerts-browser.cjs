@@ -286,6 +286,95 @@ async function locationAndSpeech(page) {
   );
 }
 
+async function suggestOpening(page) {
+  await page.context().setOffline(true);
+  await page.evaluate(() => {
+    const log = (window.localAI = { checked: 0, created: 0, destroyed: 0, state: 'downloadable' });
+    Object.defineProperty(window, 'LanguageModel', {
+      configurable: true,
+      value: {
+        async availability() {
+          log.checked++;
+          return log.state;
+        },
+        async create() {
+          log.created++;
+          return {
+            async prompt(text, { signal }) {
+              log.input = text;
+              if (log.answer === 'waiting') {
+                return new Promise((resolve, reject) =>
+                  signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+                );
+              }
+              return log.answer;
+            },
+            destroy() {
+              log.destroyed++;
+            },
+          };
+        },
+      },
+    });
+  });
+  const saved = () => page.evaluate(() => localStorage.getItem('dayfold.v1'));
+  const before = await saved();
+  await page.locator('.toolbar [data-action=new]').click();
+  await page.locator('#task-title').fill('Private project name');
+  await editor(page).locator('[name=notes]').fill('Private notes');
+  const time = editor(page).locator('[name=time]');
+  const slots = page.locator('[data-action=sc-slot]');
+  const find = page.locator('[data-action=sc-find]');
+  const rank = page.locator('[data-action=sc-rank]');
+  const result = page.locator('#sc-model-status');
+  await page.locator('.sc-slots summary').click();
+  await find.click();
+  assert.equal(await slots.count(), 4);
+  assert.equal(await page.evaluate(() => localAI.checked), 0);
+  await rank.click();
+  assert.match(await result.innerText(), /No on-device suggestion/);
+  assert.equal(await page.evaluate(() => localAI.created), 0);
+  assert.equal(await slots.count(), 4);
+  await page.evaluate(() => Object.assign(localAI, { state: 'available', answer: '<img src=x>' }));
+  await rank.click();
+  assert.match(await result.innerText(), /No on-device suggestion/);
+  assert.equal(await page.locator('#sc-openings img').count(), 0);
+  await page.evaluate(() => (localAI.answer = '2'));
+  await rank.click();
+  const pick = slots.nth(1);
+  assert.equal(await pick.getAttribute('aria-describedby'), 'sc-model-status');
+  assert.ok((await result.innerText()).includes(await pick.innerText()));
+  const log = await page.evaluate(() => localAI);
+  assert.ok(!log.input.includes('Private'));
+  assert.equal(log.destroyed, 2);
+  assert.equal(await time.inputValue(), '');
+  assert.equal(await saved(), before);
+  const expected = await pick.getAttribute('data-time');
+  await pick.click();
+  assert.equal(await time.inputValue(), expected);
+  assert.equal(await saved(), before, 'selecting the suggestion only edits the draft');
+
+  await page.evaluate(() => (localAI.answer = 'waiting'));
+  await find.click();
+  await rank.click();
+  await page.waitForFunction(() => localAI.created === 3);
+  await editor(page).locator('[name=scWeekdays]').uncheck();
+  await page.waitForFunction(() => localAI.destroyed === 3);
+  assert.equal(await slots.count(), 0, 'changing the search cancels a stale suggestion');
+  assert.equal(await time.inputValue(), expected);
+
+  await page.evaluate(() => delete window.LanguageModel);
+  await find.click();
+  assert.equal(await rank.count(), 0);
+  assert.ok(await slots.first().isEnabled());
+  const manual = await slots.first().getAttribute('data-day');
+  await slots.first().click();
+  await save(page);
+  const item = JSON.parse(await saved()).tasks.find((task) => task.title === 'Private project name');
+  assert.equal(item.when, manual);
+  assert.equal(item.notes, 'Private notes');
+}
+
 async function pushDelivery(page) {
   const worker = page
     .context()
@@ -390,4 +479,5 @@ test('Dayfold reminder UI in Chromium', async (t) => {
     locationAndSpeech,
   );
   await run('worker and open-tab fallback share receipts, including closed-tab push', pushDelivery);
+  await run('on-device time suggestions stay optional and require review offline', suggestOpening);
 });

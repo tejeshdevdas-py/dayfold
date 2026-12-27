@@ -1,10 +1,18 @@
-# Dayfold
+# Dayfold 4
 
 A daily planner that runs in your browser and works offline. Collect loose tasks in Inbox, choose what to do today, and keep the evening separate. Dayfold is an independent, open-source take on the Things 3 workflow, with original code and artwork.
 
 **[Open Dayfold](https://tejeshdevdas-py.github.io/dayfold/)** · [Phone layout](docs/mobile.png) · [Daily planning](docs/plan.png) · [Performance measurements](docs/performance.md)
 
 ![Dayfold's Today view with project progress, daytime tasks and evening tasks](docs/today.png)
+
+## New in 4.0
+
+- **Plan around commitments.** [Find an open time, dictate a task or create a repeat pattern](SCHEDULING.md). Configure a location reminder on this device. Review a notification before completing, snoozing or rescheduling the task.
+- **Recover an edit.** Choose **Settings → Privacy & history → Version history**. Review or download the previous planner before restoring it. The device keeps up to 25 versions within a storage budget. A restore replaces the entire active planner and can sync to other devices.
+- **Work together.** [Connect a Google or Microsoft calendar](CONNECTIONS.md) and review changes in either direction. A separate shared list lets invited editors collaborate on tasks. Calendar access needs registered client IDs. Both integrations use explicit refresh and review.
+- **Make it yours.** Select [English, Spanish or Hindi](LANGUAGES.md) in Settings. Open **Today widget** for a compact window. See the [Windows](native/windows/README.md), [Android](native/android/README.md) and [Apple](native/apple/README.md) build guides for platform previews and limitations. Each client has separate device storage.
+- **Inspect service health.** Open **Privacy & history → View report** for local diagnostics. The [owner dashboard](supabase/MEMBERSHIP.md) provides aggregate usage and reminder delivery counts to the appointed operator.
 
 ## Start planning
 
@@ -52,7 +60,7 @@ For alerts when Dayfold is closed, choose **Settings → Export calendar** and i
 | Cloud sync across devices | Locked | Yes |
 | Background notifications | Locked | With a configured Web Push worker |
 
-The [public app](https://tejeshdevdas-py.github.io/dayfold/) starts in free mode. Its optional Supabase service uses [team-only email delivery](https://supabase.com/docs/guides/auth/auth-smtp). The project administrator [grants Premium to individual accounts](supabase/README.md#manage-premium-access) for a fixed period or indefinitely. The database checks access on each sync request and before background delivery. Dayfold does not collect payments.
+The [public app](https://tejeshdevdas-py.github.io/dayfold/) starts in free mode. Its optional Supabase service uses [team-only email delivery](https://supabase.com/docs/guides/auth/auth-smtp). The administrator can [grant Premium to individual accounts](supabase/README.md#manage-premium-access) for a fixed period or indefinitely. The database checks access on sync and background delivery. Operators may also [configure Stripe](supabase/MEMBERSHIP.md) for a 14-day trial followed by US$4.99 per month. Checkout stays unavailable until a matching price and billing credentials are configured. Manual grants remain independent.
 
 1. Choose **Dayfold Premium → Sign in** on the hosted site. To use a different backend, choose **Use my own project**. Local copies and forks start with **Connect a project** and can [set up their own Supabase service](supabase/README.md).
 2. Open the sign-in link in the browser that requested it. Repeat on each device. You can also use email codes or Google if enabled by the project owner. Signing in alone creates no Premium grant.
@@ -60,17 +68,19 @@ The [public app](https://tejeshdevdas-py.github.io/dayfold/) starts in free mode
 
 Signing in lets you review the next step. **Start sync** copies your planner to an empty account, including attachments, templates, habits, goals, time logs and planner settings. Untouched examples stay behind. **Open cloud planner** opens an existing account in its own workspace. Your original local planner stays separate and reappears when you sign out.
 
-You can work offline after connecting. Dayfold checks for changes when you reconnect, return to the app or choose **Sync now**, and once a minute while running. Independent changes merge automatically. If both devices change the same item, review the conflicts and save a copy of pending edits before choosing which version to keep. Wait for **Synced** before signing out or clearing browser data.
+You can work offline after connecting. When Realtime is available, a private revision update triggers an authenticated sync. Dayfold also checks when you reconnect, return to the app or choose **Sync now**, and once a minute while running. Independent changes merge automatically. If both devices change the same item, review the conflicts and save a copy of pending edits before choosing which version to keep. Wait for **Synced** before signing out or clearing browser data.
 
 If Premium expires, cloud sync and background alerts pause. Your device copy stays editable. **Premium locked → Export cloud backup** retrieves the last synced planner for your account. **Settings → Export backup** saves the current device copy, including unsynced edits. After renewal, choose **Check access** to resume sync.
 
-**Upgrading to 3.0.** Export a backup first. Close older tabs and reopen Dayfold on every connected device before editing. Older clients can discard new task fields when saving. The 2.1 database needs no additional migration. Projects still on 2.0 need the [Premium migration and grants](supabase/README.md#manage-premium-access) before resuming cloud features. The source remains MIT licensed.
+**Upgrading to 4.0.** Export a backup first. Close older tabs and reopen Dayfold on every connected device before editing. Older clients can discard new task fields or fail to read compressed storage. Self-hosted operators should [upgrade the database](supabase/README.md#upgrade-from-dayfold-3) first.
 
 ## Your data
 
-Dayfold keeps planner snapshots in local storage and uses IndexedDB for sync checkpoints and reminder receipts. There are no analytics. The app caches its files after a successful visit on HTTPS or localhost. Browser settings and available storage can affect offline access.
+Dayfold keeps planner snapshots in local storage and uses IndexedDB for previous versions, sync checkpoints and reminder receipts. Deleted tasks may still be in backups. Choose **Clear local history** in Version history to remove previous device versions. Diagnostics stay in this tab. The app caches its files after a successful visit on HTTPS or localhost. Browser settings and available storage can affect offline access.
 
-If you connect a project, it handles authentication and stores the planner you agree to sync. Project administrators can read that data. Background alerts also register a device subscription. Notification text can appear on a lock screen. A normal sign-out removes the account copy from this browser. If another tab saves during sign-out, Dayfold keeps the changed copy for your next sign-in.
+If you connect a project, it handles authentication and stores the planner you agree to sync. Administrators can read unencrypted data. Background alerts also register a device subscription. Notification text can appear on a lock screen. A normal sign-out removes the account copy from this browser. If another tab saves during sign-out, Dayfold keeps the changed copy for your next sign-in.
+
+**Optional cloud encryption.** After a full sync, choose **Settings → Privacy & history → Set up encryption**. Save the passphrase securely before confirming. Encryption stays on and lost passphrases cannot be reset. Unlock sync again after reloading or switching devices. Web Crypto derives a non-exportable AES-256-GCM key using PBKDF2-SHA256 with a random salt and 600,000 iterations. Each snapshot uses a random nonce. The account ID, revision and reminder fields are authenticated alongside the planner. Up to five previous encrypted revisions are kept in the cloud. The service still sees account details, record sizes, reminder IDs and schedules. Encrypted reminders show a generic title. Older provider backups, device data, normal JSON exports, shared lists, widget previews and external calendars are outside this protection.
 
 **Keep a backup.** Clearing site data, losing access to this browser profile or ending a private browsing session can remove the planner. In **Settings**, choose **Export backup**. Use **Import backup** on another device or origin to restore it. Import validates the file and asks before replacing the current planner. Undo history is local to the open tab.
 
@@ -110,6 +120,9 @@ npm ci --ignore-scripts
 npx playwright install chromium firefox webkit
 npm test
 npm run test:database
+npm run test:scale
+node tests/large-browser.cjs
+npm run test:v4
 npm run test:browser
 npm run test:cloud
 npm run test:alerts
@@ -122,4 +135,4 @@ Set `BROWSER` to `firefox` or `webkit` for the browser, workspace or sync suites
 
 ## License
 
-Dayfold code, illustrations and icons use the [MIT license](LICENSE). The bundled Inter typeface uses the [SIL Open Font License 1.1](INTER-LICENSE.txt). The bundled sign-in client includes [third-party license notices](vendor/AUTH-LICENSE.txt). Dayfold is independent of Cultured Code and has no access to Things accounts or data.
+Dayfold code, illustrations and icons use the [MIT license](LICENSE). The bundled Inter typeface uses the [SIL Open Font License 1.1](INTER-LICENSE.txt). See the [sign-in](vendor/AUTH-LICENSE.txt) and [Realtime and compression](vendor/EXTENSIONS-LICENSE.txt) licenses. Dayfold is independent of Cultured Code and has no access to Things accounts or data.

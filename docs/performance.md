@@ -2,6 +2,10 @@
 
 Dayfold indexes tasks and projects once per saved snapshot. It also caches view membership and date formatters, limits initial rendering and appends tasks as they approach the viewport. Search scans an index of all active and completed tasks, including rows that have yet to render.
 
+## 100,000 tasks in version 4.0
+
+Run `npm run test:scale` for the data model and `node tests/large-browser.cjs` for the Chromium check. The fixture alternates 100,000 lightweight tasks with unique UUIDs between Inbox and Anytime. On a Windows x64 test run, the compact snapshot contained about 1.31 million UTF-16 characters. Chrome saved it, reloaded, opened a 50,000-task list with fewer than 200 rows in the DOM, found task 99,999 by title and retained the edit after another reload. That run took 4.23 seconds including browser startup. This is a reproducible workload, not a capacity guarantee. Large attachments, notes, browser quotas, older devices and the 8 MiB server limit can reduce capacity. Large writes still serialize the planner on the main thread.
+
 ## 100 rendering configurations in version 1.0
 
 [Raw trials](tuning.jsonl) cover all combinations of five initial list sizes, five scroll batch sizes and four search result sizes. Each configuration ran three times. The five lowest median scores ran nine more times each. The selected configuration, iteration 92, starts with 32 tasks and adds 16 at a time. Search displays 12 results before offering more.

@@ -60,6 +60,68 @@
     return found;
   }
 
+  // The installed model can pick a number, never invent a date or write
+  // anything to the editor. Pass a new object with no user-entered text.
+  async function recommend(tasks, rules, signal, now = Date.now()) {
+    const model = globalThis.LanguageModel;
+    if (!model) return null;
+    const choices = openings(tasks, rules, now).filter(
+      (slot) => !rules.deadline || slot.when <= rules.deadline,
+    );
+    if (choices.length < 2) return null;
+    const options = {
+      expectedInputs: [{ type: 'text', languages: ['en'] }],
+      expectedOutputs: [{ type: 'text', languages: ['en'] }],
+    };
+    signal.throwIfAborted();
+    if ((await model.availability(options)) !== 'available') return null;
+    signal.throwIfAborted();
+    const input = {
+      durationMinutes: rules.duration || 30,
+      choices: choices.map(({ when, time }, index) => {
+        let taskCount = 0,
+          plannedMinutes = 0;
+        for (const t of tasks) {
+          if (t.when !== when || t.id === rules.id || t.deleted || t.completed) continue;
+          taskCount++;
+          plannedMinutes += t.estimate || 30;
+        }
+        return {
+          choice: index + 1,
+          start: time,
+          taskCount,
+          plannedMinutes,
+          daysUntilDeadline: rules.deadline
+            ? (Date.parse(rules.deadline) - Date.parse(when)) / 86400000
+            : null,
+        };
+      }),
+    };
+    const session = await model.create({
+      ...options,
+      signal,
+      initialPrompts: [
+        {
+          role: 'system',
+          content:
+            'Pick one opening for a task. Options are chronological. Prefer lighter days, but leave a buffer before the deadline. Break ties with the earliest option. Return only the choice number as a JSON integer.',
+        },
+      ],
+    });
+    try {
+      signal.throwIfAborted();
+      const raw = await session.prompt(JSON.stringify(input), {
+        signal,
+        responseConstraint: { type: 'integer', minimum: 1, maximum: choices.length },
+      });
+      signal.throwIfAborted();
+      if (typeof raw !== 'string' || !/^[1-4]$/.test(raw.trim())) return null;
+      return choices[Number(raw) - 1] || null;
+    } finally {
+      session.destroy();
+    }
+  }
+
   // Ignore low-accuracy readings rather than repeatedly firing at the boundary.
   function crossing(place, { latitude, longitude, accuracy }) {
     const rad = Math.PI / 180;
@@ -91,6 +153,7 @@
     let editing,
       watch,
       listening,
+      ranking,
       snapshot,
       owner,
       local,
@@ -243,6 +306,7 @@
     window.addEventListener('pagehide', () => {
       stopWatch();
       stopVoice();
+      ranking?.abort();
     });
     window.addEventListener('pageshow', () => refresh(true));
     window.addEventListener('storage', (e) => {
@@ -251,6 +315,7 @@
     function reset() {
       stopWatch();
       stopVoice();
+      ranking?.abort();
       editing = snapshot = owner = local = notice = null;
     }
 
@@ -443,9 +508,10 @@
           .filter(Boolean)
           .join(' ');
       }
+      ranking?.abort();
       $('#sc-openings').replaceChildren();
     }
-    function suggestTimes() {
+    function slotRules() {
       const f = form().elements,
         task = editing.task;
       const start = minutes(f.scStart.value),
@@ -454,19 +520,27 @@
         throw new Error('Choose a working day that ends after it starts.');
       const duration = f.estimate.valueAsNumber || 30;
       const day = chosenDay(f) > api.date() ? chosenDay(f) : api.date();
-      const found = openings(api.state().tasks, {
+      return {
         id: task.id,
         day,
         duration,
+        deadline: f.deadline.value,
         start,
         end,
         weekdays: f.scWeekdays.checked,
         reminder: Number(f.reminder.value),
         zone: task.timeZone || R.zone(),
-      });
+      };
+    }
+    function suggestTimes() {
+      ranking?.abort();
+      const rules = slotRules();
+      const found = openings(api.state().tasks, rules);
+      const canChoose =
+        found.filter((slot) => !rules.deadline || slot.when <= rules.deadline).length > 1;
       const list = $('#sc-openings');
       list.innerHTML = found.length
-        ? `<p class="st-tip">First ${duration}-minute opening each day · ${h(task.timeZone || R.zone())}</p>` +
+        ? `<p class="st-tip">First ${rules.duration}-minute opening each day · ${h(rules.zone)}</p>` +
           found
             .map(({ when, time }) =>
               btn(
@@ -476,8 +550,53 @@
                 `data-day="${when}" data-time="${time}"`,
               ),
             )
-            .join('')
+            .join('') +
+          (canChoose && globalThis.LanguageModel
+            ? `<div class="sc-rank">
+                 ${btn('rank', 'Suggest a time with AI', 'link', 'aria-describedby="sc-model-info"')}
+                 <p class="st-tip" id="sc-model-info">Uses an installed browser model with times, workload and days to deadline. No task text or uploads.</p>
+                 <p role="status" id="sc-model-status"></p>
+               </div>`
+            : '')
         : '<p class="st-tip">No opening in the next 14 days. Try a wider time range or a shorter estimate.</p>';
+    }
+    function available(day, time) {
+      return openings(api.state().tasks, slotRules()).some((s) => s.when === day && s.time === time);
+    }
+    async function rankTimes(el) {
+      ranking?.abort();
+      const request = (ranking = new AbortController());
+      const timeout = setTimeout(() => request.abort(), 30000);
+      const status = $('#sc-model-status');
+      const buttons = Array.from(modal.querySelectorAll('[data-action="sc-slot"]'));
+      for (const slot of buttons) {
+        slot.removeAttribute('aria-describedby');
+        slot.classList.remove('sc-recommended');
+      }
+      el.disabled = true;
+      status.textContent = 'Checking the on-device model…';
+      try {
+        const answer = await recommend(api.state().tasks, slotRules(), request.signal);
+        if (request !== ranking || !el.isConnected || !modal.open) return;
+        const slot = buttons.find(
+          (b) => b.dataset.day === answer?.when && b.dataset.time === answer?.time,
+        );
+        if (!slot) {
+          status.textContent = 'No on-device suggestion. Choose any available time above.';
+          return;
+        }
+        if (!available(answer.when, answer.time)) return suggestTimes();
+        slot.classList.add('sc-recommended');
+        slot.setAttribute('aria-describedby', 'sc-model-status');
+        status.textContent =
+          'AI suggestion · ' + slot.textContent + '. Select a time to review it before saving.';
+      } catch {
+        status.textContent = 'The on-device model is unavailable. Choose any available time above.';
+      } finally {
+        clearTimeout(timeout);
+        el.disabled = false;
+        if (ranking === request) ranking = null;
+      }
     }
     function setDate(day, time) {
       const f = form().elements;
@@ -593,7 +712,13 @@
           return dictate(el);
         case 'sc-find':
           return suggestTimes();
+        case 'sc-rank':
+          return rankTimes(el);
         case 'sc-slot':
+          if (!available(day, time)) {
+            suggestTimes();
+            return notify('That time is no longer available. Review the updated openings.');
+          }
           return setDate(day, time);
         case 'sc-locate':
           return locate();
@@ -631,10 +756,14 @@
     }
     modal.addEventListener('close', () => {
       stopVoice();
+      ranking?.abort();
       if (!form()) editing = null;
     });
     modal.addEventListener('change', (e) => {
-      if (e.target.form === form() && /^(repeat|recur|day|estimate|placeMode|sc)/.test(e.target.name))
+      if (
+        e.target.form === form() &&
+        /^(repeat|recur|day|deadline|estimate|placeMode|sc)/.test(e.target.name)
+      )
         preview();
     });
     return {
@@ -652,7 +781,7 @@
       reset,
     };
   }
-  const api = { create, openings, crossing, overlaps };
+  const api = { create, openings, recommend, crossing, overlaps };
   globalThis.DayScheduling = api;
   if (typeof module !== 'undefined') module.exports = api;
 })();

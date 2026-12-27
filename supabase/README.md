@@ -2,6 +2,14 @@
 
 Local planning works without a server. Use your own hosted Supabase project for sign-in and Premium cloud sync. Add the optional worker for Premium reminders while the app is closed. Run CLI commands from the **repository root**.
 
+## Upgrade from Dayfold 3
+
+Back up the database and verify the three earlier migrations are present. Apply only the new [live updates](migrations/20261227000003_live.sql), [shared projects](migrations/20261227000004_sharing.sql) and [membership](migrations/20261227000005_membership.sql) files, in that order. On a manually managed database, use one transaction in the SQL editor. On a CLI-managed database, review the dry run below. Do not replay the earlier files. The upgrade preserves existing manual grants, planner data and push subscriptions.
+
+Check that the publication `supabase_realtime` includes `public.dayfold_changes` and row-level security is on. Only authenticated users can subscribe to their own revision numbers. Set `realtime: true` in the public deployment configuration to enable the live channel. Existing polling continues during connection failures. Reopen the app on all devices and check **Settings → Privacy & history**. Exercise an edit on two isolated test devices. Verify that sign-out clears the account copy and that a recent delivery still succeeds. The existing Cron job and reminder worker are reused.
+
+See [Membership](MEMBERSHIP.md) to appoint the operator, enable optional Stripe billing and configure public sign-in. [Calendar access and sharing](../CONNECTIONS.md) use separate provider approvals. Test these integrations on a staging project before inviting users.
+
 ## Deploy both services together
 
 Use a dedicated, empty hosted project with the Data API and Vault enabled. Sign in to the [Supabase dashboard](https://supabase.com/dashboard) and copy its 20-letter project reference. Have an HTTPS support URL or monitored email address ready for the push service. Check the project's plan before creating any resources.

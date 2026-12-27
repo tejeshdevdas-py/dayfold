@@ -13,6 +13,7 @@ const project = {
   url: 'https://dayfoldexample123456.supabase.co',
   publishableKey: 'sb_publishable_' + 'x'.repeat(28),
   realtime: true,
+  detectUpgrade: true,
 };
 const user = {
   id: '8b061c80-380f-4737-b2a5-75a0ee163bdb',
@@ -56,7 +57,7 @@ function fakeTransport() {
   };
 }
 
-async function setup(t, db) {
+async function setup(t, db, contexts) {
   const server = serve().listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
@@ -67,6 +68,7 @@ async function setup(t, db) {
   });
   t.after(() => browser.close());
   const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce', locale: 'en-US' });
+  contexts?.push(ctx);
   const errors = [],
     calls = [];
   ctx.on('weberror', (e) => errors.push(e.error().message));
@@ -115,6 +117,7 @@ async function setup(t, db) {
     const name = path.split('/').pop();
     calls.push({ name, body: req.postData() });
     const sql = {
+      dayfold_membership: ['select public.dayfold_membership() as result', []],
       dayfold_premium: ['select public.dayfold_premium() as result', []],
       dayfold_read: ['select public.dayfold_read() as result', []],
       dayfold_write: [
@@ -246,13 +249,17 @@ test(
   { timeout: 90000 },
   async (t) => {
     const db = await createDatabase();
-    t.after(() => db.close());
+    const contexts = [];
+    t.after(async () => {
+      for (const context of contexts) await context.unrouteAll({ behavior: 'wait' });
+      await db.close();
+    });
     await db.query('insert into auth.users(id) values($1)', [user.id]);
     await db.query('insert into dayfold_private.premium_accounts(user_id) values($1)', [user.id]);
     await db.exec('set role authenticated');
     await db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify({ sub: user.id })]);
     const read = async () => (await db.query('select public.dayfold_read() as data')).rows[0].data;
-    const { page, calls, add, press, visible, privacy, status, close } = await setup(t, db);
+    const { page, calls, add, press, visible, privacy, status, close } = await setup(t, db, contexts);
     const title = 'Private appointment',
       remote = 'Updated on another device';
     await add(title, true);
@@ -351,7 +358,7 @@ test(
 
     // A brand new browser has no local snapshot, sync record or encryption key.
     // It needs the passphrase and explicit consent before downloading the planner.
-    const other = await setup(t, db);
+    const other = await setup(t, db, contexts);
     const fresh = other.page;
     await fresh.locator('#account-indicator button').click();
     await other.press('connect');

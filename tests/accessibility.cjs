@@ -62,6 +62,20 @@ test('Keyboard navigation, responsive layout and accessibility', async (t) => {
   await page.locator('[data-account-form=configure]').waitFor();
   await t.test('Set up sync', () => audit('Connection settings'));
   await page.keyboard.press('Escape');
+  for (const [action, title] of [
+    ['v4-privacy','Privacy and history'],
+    ['connections','Calendars and sharing'],
+    ['membership','Membership'],
+  ]) {
+    await page.locator('#side [data-action=settings]').click();
+    await page.locator('#modal [data-action="'+action+'"]').click();
+    await t.test(title, () => audit(title));
+    if (action === 'v4-privacy') {
+      await page.locator('#modal [data-action=v4-diagnostics]').click();
+      await t.test('Diagnostics', () => audit('Diagnostics'));
+    }
+    await page.keyboard.press('Escape');
+  }
   for (const width of [1440, 1024, 768, 390, 375, 360, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await page.waitForFunction(

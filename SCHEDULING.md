@@ -4,6 +4,14 @@
 
 Open a task and choose **Find a free time**. Pick a workday range, set an estimate and choose **Find available times**. The first opening on each of up to four dates is shown, starting at the selected day or today and looking ahead 14 days. The search uses 15-minute steps, keeps the full task inside the chosen hours and checks active timed tasks across time zones. Tasks without estimates use 30 minutes. All-day tasks do not reserve time. Pick an opening, review the date and press **Save changes**.
 
+### Optional on-device time suggestion
+
+If your browser supports the Prompt API and at least two openings fit before or on the deadline, choose **Suggest a time with AI**. Dayfold checks for an installed model only after you click. It requests no model download and makes no network request for this feature. If the browser lacks support, the model is unavailable or the answer is invalid, you can still select a time yourself.
+
+The model sees only the duration and a numbered list of start times, task counts, estimated minutes and days left until the deadline. Titles, notes, exact dates, project names, account details and locations stay out of the prompt. Dayfold asks the model to balance lighter days against deadline pressure. It accepts only the number of an eligible opening, checks availability again and highlights the suggestion. Choose any listed time to fill the editor. Nothing changes in the planner until you save.
+
+## Repeat a task
+
 Choose **Repeat** on a dated task. Set an interval of 1–99 days, working days, weeks, months or years. Weekly patterns support multiple weekdays in Monday-first weeks. The first task keeps the date you chose. Subsequent occurrences follow the selected days. Leave the end date empty for an ongoing series. An end date includes that day.
 
 Dayfold creates the next occurrence when you complete the current one. It skips missed dates, keeps the gap to the deadline and resets checklist progress. Calendar-based monthly and yearly repeats return to the original day after a shorter month or non-leap year. Choose **Count from completion** for work such as replacing filters 90 days after the last replacement. This option is unavailable for a list of fixed weekdays.

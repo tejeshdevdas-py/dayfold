@@ -30,7 +30,7 @@ Use an isolated Stripe sandbox and Supabase project first. Give each environment
 | `DAYFOLD_STRIPE_PRICE` | The recurring `price_…` ID |
 | `DAYFOLD_STRIPE_WEBHOOK_SECRET` | This endpoint's `whsec_…` signing secret |
 
-5. From the repository root, deploy the handler.
+5. From the repository root, deploy the handler. For a deployment with `billing: false` in the public configuration, switch it to `true` only after verifying the Stripe sandbox, webhook and portal end to end. Bump the service worker cache version when publishing this change.
 
 ```sh
 supabase functions deploy dayfold-billing --remote=YOUR_PROJECT_REF --no-verify-jwt --use-api

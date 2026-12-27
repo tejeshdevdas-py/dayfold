@@ -108,8 +108,19 @@
         return;
       }
       try {
+        const account = ctx.cloud.current();
+        if (account.legacy) {
+          token.node.innerHTML = '<section><h3>' + (account.premium ? 'Dayfold Premium' : 'Free plan') + '</h3>' +
+            '<p>This project uses administrator-managed access. Subscription billing is unavailable.</p>' +
+            '<div class="actions">' + btn('account','Account') + btn('mb-refresh','Refresh access') + '</div></section>';
+          return;
+        }
         const info = await ctx.rpc('dayfold_membership', {});
         if (!current(token)) return;
+        if (!account.billing) {
+          token.node.innerHTML = plan(info, {});
+          return;
+        }
         token.node.innerHTML = plan(info, { pending: true });
         const billing = await ctx.cloud.invoke('dayfold-billing', { action: 'status' }).catch(() => ({}));
         if (current(token)) token.node.innerHTML = plan(info, billing || {});

@@ -82,7 +82,7 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
     uploads = [];
   let otp, redirect, exchange, grant;
   page.on('pageerror', (err) => failures.push(err.message));
-  await mockCloud(ctx, app, () => hosted, (req, reply) => {
+  await mockCloud(ctx, app, () => ({ ...hosted, detectUpgrade: true }), (req, reply) => {
     const { origin, pathname, searchParams } = new URL(req.url());
     calls.push(pathname);
     if (origin !== hosted.url || req.headers().apikey !== hosted.publishableKey) {
@@ -103,6 +103,7 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
       failures.push('Missing authenticated session');
       return reply({}, 401);
     }
+    if (pathname === '/rest/v1/rpc/dayfold_membership') return reply({}, 404);
     if (pathname === '/rest/v1/rpc/dayfold_premium') return reply(true);
     if (pathname === '/rest/v1/rpc/dayfold_read') return reply({ revision: 0, planner: null });
     if (pathname === '/rest/v1/rpc/dayfold_write') {
@@ -140,6 +141,7 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
   assert.deepEqual(calls, [
     '/auth/v1/otp',
     '/auth/v1/token',
+    '/rest/v1/rpc/dayfold_membership',
     '/rest/v1/rpc/dayfold_premium',
     '/rest/v1/rpc/dayfold_read',
   ]);
@@ -152,6 +154,11 @@ test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + en
   await page.locator('#account-indicator').getByText('Synced', { exact: true }).waitFor();
   assert.equal(uploads.length, 1);
   assert.deepEqual(uploads[0].new_planner.tasks.map((task) => task.title), [title]);
+  await page.keyboard.press('Escape');
+  await page.locator('#side [data-action=settings]').click();
+  await page.locator('[data-action=v4-privacy]').click();
+  await page.getByText(/This project is using standard sync/).waitFor();
+  assert.equal(await page.locator('[data-action=v4-encrypt]').count(), 0);
   assert.equal(await guest(), before);
   assert.deepEqual(failures, []);
 });

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const M = require('../model.js');
 const R = require('../reminders.js');
 const { parse } = require('../assistant.js');
-const { openings, crossing } = require('../scheduling.js');
+const { openings, recommend, crossing } = require('../scheduling.js');
 const day = '2028-03-06'; // Monday
 const task = (patch) => M.task({ title: 'Review', when: day, ...patch });
 
@@ -72,6 +72,69 @@ test('available slots honor time zones, overnight work, lead times and weekends'
   const friday = '2028-03-10';
   const busy = openings([], { day: friday, zone: 'UTC', reminder: 30 }, Date.parse(friday + 'T17:10Z'));
   assert.equal(busy[0].when, '2028-03-13');
+});
+
+test('a local model can only select a verified opening through the deadline using workload totals', async (t) => {
+  const previous = globalThis.LanguageModel;
+  t.after(() => {
+    if (previous) globalThis.LanguageModel = previous;
+    else delete globalThis.LanguageModel;
+  });
+  let created = 0,
+    destroyed = 0,
+    input,
+    output = '2';
+  const model = {
+    availability: async () => 'downloadable',
+    create: async () => {
+      created++;
+      return {
+        async prompt(text, { responseConstraint }) {
+          input = JSON.parse(text);
+          assert.deepEqual(responseConstraint, { type: 'integer', minimum: 1, maximum: 2 });
+          return output;
+        },
+        destroy() {
+          destroyed++;
+        },
+      };
+    },
+  };
+  const tasks = [
+    task({
+      title: 'Private',
+      notes: 'Private',
+      time: '09:00',
+      estimate: 45,
+      reminder: 0,
+      timeZone: 'UTC',
+    }),
+    task({ title: 'Personal', id: 'editor', estimate: 90 }),
+    task({ title: 'Done', completed: day }),
+    task({ title: 'Gone', deleted: day }),
+  ];
+  const rules = { id: 'editor', day, deadline: '2028-03-07', duration: 60, zone: 'UTC' };
+  const pick = (settings = rules, signal = new AbortController().signal) =>
+    recommend(tasks, settings, signal, Date.parse(day));
+  delete globalThis.LanguageModel;
+  assert.equal(await pick(), null);
+  globalThis.LanguageModel = model;
+  assert.equal(await pick(), null);
+  model.availability = async () => 'available';
+  assert.equal(await pick({ ...rules, deadline: day }), null);
+  assert.equal(created, 0, 'no downloads or ranking a single option');
+  assert.deepEqual(await pick(), { when: '2028-03-07', time: '09:00' });
+  assert.deepEqual(input, {
+    durationMinutes: 60,
+    choices: [
+      { choice: 1, start: '09:45', taskCount: 1, plannedMinutes: 45, daysUntilDeadline: 1 },
+      { choice: 2, start: '09:00', taskCount: 0, plannedMinutes: 0, daysUntilDeadline: 0 },
+    ],
+  });
+  for (output of ['-1', '0', '3', '2.5', '"2"', '<script>', '{"time":"09:00"}'])
+    assert.equal(await pick(), null);
+  assert.equal(created, destroyed);
+  await assert.rejects(pick(rules, AbortSignal.abort()), { name: 'AbortError' });
 });
 
 test('arrivals and departures wait for reliable readings and retain the prior side', () => {
