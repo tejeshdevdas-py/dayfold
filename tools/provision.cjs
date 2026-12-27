@@ -10,7 +10,6 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { config } = require('../cloud.js');
 const root = path.join(__dirname, '..');
 const backend = path.join(root, 'supabase');
-const read = (file) => fs.readFileSync(path.join(backend, file), 'utf8');
 const names = ['project_url', 'cron_secret', 'vapid_public', 'vapid_private', 'vapid_subject'];
 const cliVersion = '3.8.0';
 
@@ -30,9 +29,32 @@ function parseTarget(ref, site) {
     throw new Error('Use an exact HTTPS deployment URL ending in a slash.');
   return { ref, url: 'https://' + ref + '.supabase.co', site, remote: '--remote=' + ref };
 }
+function parseArgs([ref, site, ...flags]) {
+  if (
+    !ref ||
+    !site ||
+    flags.some((flag) => !['--apply', '--email-codes'].includes(flag)) ||
+    new Set(flags).size !== flags.length
+  )
+    throw new Error(
+      'Usage: npm run deploy:cloud -- PROJECT_REF https://your.site/dayfold/ [--email-codes] [--apply]',
+    );
+  return {
+    target: parseTarget(ref, site),
+    apply: flags.includes('--apply'),
+    emailCodes: flags.includes('--email-codes'),
+  };
+}
+// Match the contact policy enforced by the reminder worker.
+function validContact(value) {
+  if (/^mailto:[^\s@]+@[^\s@]+$/.test(value)) return true;
+  if (!/^https:\/\/[^\s@?#]+$/.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.hostname.includes('.') && !url.port && !url.username && !url.password;
+}
 function freshVault(url, subject) {
-  if (!/^mailto:[^\s@]+@[^\s@]+$/.test(subject || ''))
-    throw new Error('Set DAYFOLD_VAPID_SUBJECT to mailto: followed by a monitored contact address.');
+  if (!validContact(subject))
+    throw new Error('Set DAYFOLD_VAPID_SUBJECT to a monitored mailto: address or HTTPS support URL.');
   const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   const point = pair.privateKey.export({ format: 'jwk' });
   const bytes = Buffer.concat([
@@ -85,26 +107,22 @@ function publicKey(keys) {
   if (!k) throw new Error('Create a default publishable key in Supabase API Keys.');
   return k.api_key || k.key;
 }
-function settings(site, vault = false) {
+function settings(site, { vault = false, emailCodes = false } = {}) {
   const auth = {
     site_url: site,
     additional_redirect_urls: [site, site + 'index.html'],
     enable_signup: true,
     enable_anonymous_sign_ins: false,
-    email: {
-      enable_signup: true,
-      enable_confirmations: true,
-      template: Object.fromEntries(
-        ['magic_link', 'confirmation'].map((name) => [
-          name,
-          {
-            subject: 'Your Dayfold sign-in code',
-            content_path: './supabase/templates/sign-in.html',
-          },
-        ]),
-      ),
-    },
+    email: { enable_signup: true, enable_confirmations: true },
   };
+  // Free projects using built-in mail can reject any template update.
+  if (emailCodes) {
+    const template = {
+      subject: 'Your Dayfold sign-in code',
+      content_path: './supabase/templates/sign-in.html',
+    };
+    auth.email.template = { magic_link: template, confirmation: template };
+  }
   return JSON.stringify(
     vault
       ? {
@@ -185,6 +203,7 @@ async function deploy(
     wait = delay,
     write = publish,
     subject = process.env.DAYFOLD_VAPID_SUBJECT,
+    emailCodes = false,
   } = {},
 ) {
   const { site, remote, url } = target;
@@ -213,9 +232,16 @@ async function deploy(
     const configured = validateProject(info, target);
     const key = publicKey(jsonRows(run(['projects', 'api-keys', remote, '--output', 'json'])));
     run(['db', 'push', remote, '--skip-vault', '--dry-run']);
-    fs.mkdirSync(path.join(s, 'templates'));
-    fs.writeFileSync(path.join(s, 'templates', 'sign-in.html'), read('templates/sign-in.html'));
-    stage(settings(site));
+    if (emailCodes) {
+      console.log('Both sign-in templates will be replaced on apply. Configure custom SMTP first.');
+      fs.mkdirSync(path.join(s, 'templates'));
+      fs.copyFileSync(
+        path.join(backend, 'templates', 'sign-in.html'),
+        path.join(s, 'templates', 'sign-in.html'),
+      );
+    }
+    const authSettings = settings(site, { emailCodes });
+    stage(authSettings);
     run(['config', 'diff', remote], temp);
     console.log(
       'Preflight passed. ' + (configured ? 'Keeping existing Vault keys.' : 'New Vault keys required.'),
@@ -225,7 +251,7 @@ async function deploy(
     console.log('Applying Dayfold migrations.');
     run(['db', 'push', remote, '--skip-vault', '--yes']);
     if (vault) {
-      stage(settings(site, true));
+      stage(settings(site, { vault: true }));
       fs.cpSync(path.join(backend, 'migrations'), path.join(s, 'migrations'), { recursive: true });
       run(['db', 'push', remote, '--yes'], temp, vault);
     }
@@ -237,8 +263,8 @@ async function deploy(
       installed.public_key !== (vault?.DAYFOLD_VAPID_PUBLIC || info.public_key)
     )
       throw new Error('Project verification failed. Review the migrations and Vault before retrying.');
-    stage(settings(site));
-    console.log('Configuring email codes and exact sign-in URLs.');
+    stage(authSettings);
+    console.log('Configuring confirmed email sign-in and exact redirect URLs.');
     run(['config', 'push', remote, '--yes'], temp);
     console.log('Installing the authenticated reminder worker and scheduler.');
     run(['functions', 'deploy', 'dayfold-reminders', remote, '--no-verify-jwt', '--use-api', '--yes']);
@@ -295,6 +321,7 @@ async function deploy(
   }
 }
 module.exports = {
+  parseArgs,
   parseTarget,
   freshVault,
   settings,
@@ -305,12 +332,10 @@ module.exports = {
   deploy,
 };
 if (require.main === module) {
-  const [ref, site, action, ...other] = process.argv.slice(2);
   Promise.resolve()
     .then(() => {
-      if (!ref || !site || (action && action !== '--apply') || other.length)
-        throw new Error('Usage: npm run deploy:cloud -- PROJECT_REF https://your.site/dayfold/ [--apply]');
-      return deploy(parseTarget(ref, site), action === '--apply');
+      const { target, apply, emailCodes } = parseArgs(process.argv.slice(2));
+      return deploy(target, apply, { emailCodes });
     })
     .catch((e) => {
       console.error(e.message);

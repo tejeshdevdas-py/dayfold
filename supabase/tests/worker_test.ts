@@ -77,6 +77,32 @@ Deno.test("use complete function secrets or Vault without combining sources", as
   check(!q.calls.includes("dayfold_worker_config"), "no Vault access");
 });
 
+Deno.test("sign push with a public support URL and reject malformed contacts", async () => {
+  const env = {
+    DAYFOLD_CRON_SECRET: secret,
+    DAYFOLD_VAPID_SUBJECT: "https://github.com/tejeshdevdas-py/dayfold/issues",
+    DAYFOLD_VAPID_PRIVATE: config.privateKey,
+    DAYFOLD_VAPID_PUBLIC: config.publicKey,
+  };
+  const q = queue();
+  const response = await q.run(invocation(), env);
+  check(response.ok && q.outcome() === "sent", "HTTPS contact");
+  check(q.sent()?.headers.get("authorization")?.startsWith("vapid "), "signed push");
+  for (
+    const contact of [
+      "http://example.org",
+      "https://user:pass@example.org",
+      "https://localhost",
+      "https://",
+      "https://example.org/?token=test",
+    ]
+  ) {
+    const invalid = queue();
+    const result = await invalid.run(invocation(), { ...env, DAYFOLD_VAPID_SUBJECT: contact });
+    check(result.status === 503 && !invalid.sent(), "reject invalid contact");
+  }
+});
+
 Deno.test("generate a real encrypted, signed push and acknowledge only its lease", async () => {
   const q = queue();
   const response = await q.run(invocation());

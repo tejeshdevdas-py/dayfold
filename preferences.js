@@ -184,11 +184,19 @@
        <div class="footer">${btn(info.configured ? 'connect' : 'settings', 'Back', 'back', 'link')}<span class="space"></span><button type="submit" class="primary">Continue</button></div></form>`,
           '[name=url]',
         );
+      } else if (waitingEmail && info.managed && DayfoldConfig.teamOnly) {
+        openDialog(
+          'settings account',
+          'Check your email',
+          `<p>Open the Supabase link sent to <strong>${h(waitingEmail)}</strong> in this browser on this device.</p>
+           <p>Your local tasks stay on this device until you choose to sync.</p>
+           <div class="footer">${btn('start-over', 'Back', 'back', 'link')}<span class="space"></span>${btn('close', 'Done', '', 'primary')}</div>`,
+        );
       } else if (waitingEmail) {
         openDialog(
           'settings account',
           'Check your email',
-          `<p>Enter the code from your email. If you received a sign-in link instead, open it in this browser on this device.</p>
+          `<p>Open the email link in this browser on this device. If the email contains a code, enter it below.</p>
          <form data-account-form="verify"><label>Code for ${h(waitingEmail)}<input name="otp" required inputmode="numeric" pattern="[0-9]{6,10}" autocomplete="one-time-code"></label>
          <div class="footer">${btn('start-over', 'Back', 'back', 'link')}<span class="space"></span><button type="submit" class="primary">Verify code</button></div></form>`,
           '[name=otp]',
@@ -200,10 +208,13 @@
         openDialog(
           'settings account',
           'Sign in to Dayfold',
-          `<p>Get a sign-in email from ${h(new URL(info.host).hostname)}. A new email creates a free account. Cloud sync requires Premium access from your project administrator.</p>
+          `<p>${info.managed && DayfoldConfig.teamOnly
+            ? 'Hosted sign-in is limited to the Dayfold project team. Other users can connect their own Supabase project below.'
+            : 'A new email creates a free account. Your project administrator grants Premium access.'}</p>
+       <p>Supabase project · ${h(new URL(info.host).hostname)}</p>
        <form data-account-form="login"><label>Email address<input name="email" type="email" required autocomplete="email" placeholder="name@example.com"></label>
        <button type="submit" class="primary full">Send sign-in email</button>
-       ${btn('enter-code', 'I have a code', '', 'link full')}
+       ${info.managed && DayfoldConfig.teamOnly ? '' : btn('enter-code', 'I have a code', '', 'link full')}
        ${info.google ? btn('google-login', 'Continue with Google', '', 'secondary full') : ''}
        </form><div class="footer">${btn('settings', 'Settings', 'back', 'link')}<span class="space"></span>${switchProject}</div>`,
           '[name=email]',

@@ -3,13 +3,14 @@
 import postgres from "npm:postgres@3.4.7";
 import { generateVAPIDKeys } from "npm:web-push@4.0.0";
 import { randomBytes } from "node:crypto";
+import { validContact } from "./functions/dayfold-reminders/worker.ts";
 
 async function provision() {
   const subject = Deno.env.get("DAYFOLD_VAPID_SUBJECT") || "";
   const url = Deno.env.get("DAYFOLD_PROJECT_URL") || "";
   const database = new URL(Deno.env.get("DATABASE_URL") || "");
   const ref = url.match(/^https:\/\/([a-z0-9]+)\.supabase\.co$/)?.[1];
-  if (!ref || !/^mailto:[^\s@]+@[^\s@]+$/.test(subject)) throw new Error();
+  if (!ref || !validContact(subject)) throw new Error();
   const direct = database.hostname === "db." + ref + ".supabase.co";
   const pool = database.hostname.endsWith(".pooler.supabase.com") &&
     database.username === "postgres." + ref;
@@ -49,7 +50,7 @@ try {
   await provision();
 } catch {
   console.error(
-    "Vault provisioning failed. Check the URL, owner credentials, TLS certificate, contact email and existing Vault names.",
+    "Vault provisioning failed. Check the URL, owner credentials, TLS certificate, contact and existing Vault names.",
   );
   Deno.exitCode = 1;
 }

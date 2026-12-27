@@ -22,6 +22,15 @@ type Transport = (url: string, init: RequestInit) => Promise<Response>;
 const encoder = new TextEncoder();
 const batchSize = 6;
 const secretFormat = /^[a-f0-9]{64}$/;
+// This contact goes to push providers. A public support URL can keep the
+// operator's personal email address out of delivery requests.
+export function validContact(value: string) {
+  if (/^mailto:[^\s@]+@[^\s@]+$/.test(value)) return true;
+  if (!/^https:\/\/[^\s@?#]+$/.test(value) || !URL.canParse(value)) return false;
+  const url = new URL(value);
+  return url.hostname.includes(".") && !url.port && !url.username && !url.password;
+}
+
 const endpointPattern =
   /^https:\/\/(fcm\.googleapis\.com\/(fcm\/send|wp)|updates\.push\.services\.mozilla\.com\/wpush\/v[12]|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)\/[a-zA-Z0-9_~%/:?&+=-]+$/;
 
@@ -38,7 +47,7 @@ async function settings(env: Environment, rpc: RPC): Promise<Config> {
     : await rpc("dayfold_worker_config") as Config;
   if (
     !config.secret || !secretFormat.test(config.secret) ||
-    !config.subject || !/^mailto:[^\s@]+@[^\s@]+$/.test(config.subject) ||
+    !config.subject || !validContact(config.subject) ||
     !config.privateKey || !/^[\w-]{43}$/.test(config.privateKey) ||
     !config.publicKey || !/^B[\w-]{86}$/.test(config.publicKey)
   ) {

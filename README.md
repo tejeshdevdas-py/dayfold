@@ -52,10 +52,10 @@ For alerts when Dayfold is closed, choose **Settings → Export calendar** and i
 | Cloud sync across devices | Locked | Yes |
 | Background notifications | Locked | With a configured Web Push worker |
 
-The public app starts in free mode. It includes no shared account service or payment collection. The project administrator [grants Premium to individual accounts](supabase/README.md#manage-premium-access) for a fixed period or indefinitely. The database checks access on each sync request and before background delivery.
+The [public app](https://tejeshdevdas-py.github.io/dayfold/) starts in free mode. Its optional Supabase service uses [team-only email delivery](https://supabase.com/docs/guides/auth/auth-smtp). The project administrator [grants Premium to individual accounts](supabase/README.md#manage-premium-access) for a fixed period or indefinitely. The database checks access on each sync request and before background delivery. Dayfold does not collect payments.
 
-1. Choose **Dayfold Premium → Connect a project**. Enter the public connection settings from a project you trust, or [set up your own](supabase/README.md). If a project is already configured, choose **Sign in**.
-2. Sign in by email or use Google if enabled by the project owner. Signing in alone creates no Premium grant.
+1. Choose **Dayfold Premium → Sign in** on the hosted site. To use a different backend, choose **Use my own project**. Local copies and forks start with **Connect a project** and can [set up their own Supabase service](supabase/README.md).
+2. Open the sign-in link in the browser that requested it. Repeat on each device. You can also use email codes or Google if enabled by the project owner. Signing in alone creates no Premium grant.
 3. After the administrator enables Premium, choose **Check access**. Review the planner you want to sync.
 
 Signing in lets you review the next step. **Start sync** copies your planner to an empty account, including attachments, templates, habits, goals, time logs and planner settings. Untouched examples stay behind. **Open cloud planner** opens an existing account in its own workspace. Your original local planner stays separate and reappears when you sign out.

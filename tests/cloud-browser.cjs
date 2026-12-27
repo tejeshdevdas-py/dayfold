@@ -2,6 +2,7 @@
 // Browser-to-browser flow with the bundled Auth client and real PostgreSQL
 // migrations. The simulated email service and HTTP adapter never send data.
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const { once } = require('node:events');
 const { text } = require('node:stream/consumers');
 const { test } = require('node:test');
@@ -21,21 +22,144 @@ const user = {
   role: 'authenticated',
 };
 const apiToken = 'dayfold-simulated-access';
+const session = {
+  access_token: apiToken,
+  token_type: 'bearer',
+  expires_in: 3600,
+  refresh_token: 'simulated-refresh',
+  user,
+};
 const engine = process.env.BROWSER || 'chromium';
+
+async function launch(t) {
+  const server = appServer().listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  const app = 'http://127.0.0.1:' + server.address().port + '/';
+  const browser = await { chromium, webkit, firefox }[engine].launch({
+    headless: true,
+    channel: engine === 'chromium' ? process.env.BROWSER_CHANNEL || undefined : undefined,
+  });
+  t.after(() => browser.close());
+  return { app, browser };
+}
+
+// Keep both deployment modes isolated from live services and config.js.
+async function mockCloud(ctx, app, defaults, handle) {
+  const local = new URL(app).origin;
+  await ctx.route(app + 'config.js', (route) =>
+    route.fulfill({
+      contentType: 'application/javascript',
+      body: 'globalThis.DayfoldConfig = ' + JSON.stringify(defaults()) + ';',
+    }),
+  );
+  await ctx.route((url) => url.origin !== local, async (route) => {
+    const req = route.request();
+    const reply = (value, status = 200) =>
+      route.fulfill({
+        status,
+        headers: {
+          'access-control-allow-origin': local,
+          'access-control-allow-headers': '*',
+          'access-control-allow-methods': 'POST,GET,OPTIONS',
+        },
+        contentType: 'application/json',
+        body: status === 204 ? '' : JSON.stringify(value),
+      });
+    if (req.method() === 'OPTIONS') return reply({}, 204);
+    return handle(req, reply, route);
+  });
+}
+
+test('Hosted email-link PKCE checks Premium and waits for sync consent in ' + engine, async (t) => {
+  const { app, browser } = await launch(t);
+  const ctx = await browser.newContext({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(7500);
+  const failures = [],
+    calls = [],
+    uploads = [];
+  let otp, redirect, exchange, grant;
+  page.on('pageerror', (err) => failures.push(err.message));
+  await mockCloud(ctx, app, () => hosted, (req, reply) => {
+    const { origin, pathname, searchParams } = new URL(req.url());
+    calls.push(pathname);
+    if (origin !== hosted.url || req.headers().apikey !== hosted.publishableKey) {
+      failures.push('Wrong project');
+      return reply({}, 400);
+    }
+    if (pathname === '/auth/v1/otp') {
+      otp = req.postDataJSON();
+      redirect = searchParams.get('redirect_to');
+      return reply({});
+    }
+    if (pathname === '/auth/v1/token') {
+      exchange = req.postDataJSON();
+      grant = searchParams.get('grant_type');
+      return reply(session);
+    }
+    if (req.headers().authorization !== 'Bearer ' + apiToken) {
+      failures.push('Missing authenticated session');
+      return reply({}, 401);
+    }
+    if (pathname === '/rest/v1/rpc/dayfold_premium') return reply(true);
+    if (pathname === '/rest/v1/rpc/dayfold_read') return reply({ revision: 0, planner: null });
+    if (pathname === '/rest/v1/rpc/dayfold_write') {
+      uploads.push(req.postDataJSON());
+      return reply({ ok: true, revision: 1 });
+    }
+    failures.push('Unexpected request ' + pathname);
+    return reply({}, 404);
+  });
+  await page.goto(app);
+  const guest = () => page.evaluate(() => localStorage.getItem('dayfold.v1'));
+  const title = 'Only sync this after consent';
+  await page.locator('.toolbar [data-action=new]').click();
+  await page.locator('#task-title').fill(title);
+  await page.locator('#task-form button[type=submit]').click();
+  await page.getByText(title, { exact: true }).waitFor();
+  const before = await guest();
+  await page.locator('#account-indicator button').click();
+  await page.locator('#modal [data-action=connect]').click();
+  await page.locator('[name=email]').fill(user.email);
+  await page.locator('[data-account-form=login] button[type=submit]').click();
+  await page.locator('[name=otp]').waitFor();
+  assert.equal(otp.email, user.email);
+  assert.equal(otp.code_challenge_method, 's256');
+  assert.equal(redirect, app);
+
+  // Follow the simulated confirmation link in the same browser. Only the
+  // bundled Auth client can recover the original verifier after navigation.
+  await page.goto(redirect + '?code=mock-email-grant');
+  await page.locator('#account-indicator').getByText('Review sync', { exact: true }).waitFor();
+  assert.equal(page.url(), app, 'The consumed code must be removed from the URL');
+  assert.equal(grant, 'pkce');
+  assert.equal(exchange.auth_code, 'mock-email-grant');
+  assert.equal(createHash('sha256').update(exchange.code_verifier).digest('base64url'), otp.code_challenge);
+  assert.deepEqual(calls, [
+    '/auth/v1/otp',
+    '/auth/v1/token',
+    '/rest/v1/rpc/dayfold_premium',
+    '/rest/v1/rpc/dayfold_read',
+  ]);
+  assert.equal(await guest(), before);
+  await page.getByText(title, { exact: true }).waitFor();
+  await page.locator('#account-indicator button').click();
+  await page.locator('#account-details [data-action=use-local]').waitFor();
+  assert.equal(uploads.length, 0);
+  await page.locator('#account-details [data-action=use-local]').click();
+  await page.locator('#account-indicator').getByText('Synced', { exact: true }).waitFor();
+  assert.equal(uploads.length, 1);
+  assert.deepEqual(uploads[0].new_planner.tasks.map((task) => task.title), [title]);
+  assert.equal(await guest(), before);
+  assert.deepEqual(failures, []);
+});
 
 test(
   'Premium access, guest migration, offline conflicts, expiry and sign-out in ' + engine,
   { timeout: 100000 },
   async (t) => {
-    const server = appServer().listen(0, '127.0.0.1');
-    t.after(() => server.close());
-    await once(server, 'listening');
-    const app = 'http://127.0.0.1:' + server.address().port + '/';
-    const browser = await { chromium, webkit, firefox }[engine].launch({
-      headless: true,
-      channel: engine === 'chromium' ? process.env.BROWSER_CHANNEL || undefined : undefined,
-    });
-    t.after(() => browser.close());
+    const { app, browser } = await launch(t);
     const failures = [],
       requests = [],
       hostedRequests = [],
@@ -70,30 +194,8 @@ test(
       page.on('pageerror', (err) => failures.push(err.message));
       let disconnected = false,
         onLogout;
-      // Exercise both deployment modes without sending any traffic to the
-      // actual project named in the distribution's config.js.
-      await ctx.route(app + 'config.js', (route) =>
-        route.fulfill({
-          contentType: 'application/javascript',
-          body: 'globalThis.DayfoldConfig = ' + JSON.stringify(hasDefault ? hosted : {}) + ';',
-        }),
-      );
-      await ctx.route('https://*.supabase.co/**', async (route) => {
-        const req = route.request(),
-          { origin, pathname: path } = new URL(req.url());
-        const headers = {
-          'access-control-allow-origin': new URL(app).origin,
-          'access-control-allow-headers': '*',
-          'access-control-allow-methods': 'POST,GET,OPTIONS',
-        };
-        const reply = (value, status = 200) =>
-          route.fulfill({
-            status,
-            headers,
-            contentType: 'application/json',
-            body: status === 204 ? '' : JSON.stringify(value),
-          });
-        if (req.method() === 'OPTIONS') return reply({}, 204);
+      await mockCloud(ctx, app, () => (hasDefault ? hosted : {}), async (req, reply, route) => {
+        const { origin, pathname: path } = new URL(req.url());
         const isHosted = origin === hosted.url;
         (isHosted ? hostedRequests : requests).push(path);
         if (disconnected) return route.abort('internetdisconnected');
@@ -105,14 +207,7 @@ test(
           return reply({}, 400);
         }
         if (path === '/auth/v1/otp') return reply({});
-        if (path === '/auth/v1/verify')
-          return reply({
-            access_token: apiToken,
-            token_type: 'bearer',
-            expires_in: 3600,
-            refresh_token: 'simulated-refresh',
-            user,
-          });
+        if (path === '/auth/v1/verify') return reply(session);
         if (req.headers().authorization !== 'Bearer ' + apiToken) {
           failures.push('No user token');
           return reply({}, 401);

@@ -4,7 +4,9 @@ Local planning works without a server. Use your own hosted Supabase project for 
 
 ## Deploy both services together
 
-Use a dedicated, empty hosted project with the Data API and Vault enabled. Sign in to the [Supabase dashboard](https://supabase.com/dashboard) and copy its 20-letter project reference. Have a monitored contact address ready for the push service. Check the project's plan before creating any resources.
+Use a dedicated, empty hosted project with the Data API and Vault enabled. Sign in to the [Supabase dashboard](https://supabase.com/dashboard) and copy its 20-letter project reference. Have an HTTPS support URL or monitored email address ready for the push service. Check the project's plan before creating any resources.
+
+**Already ran migrations in the Dashboard SQL editor?** Before running `--apply` or `db push`, check the [migration history](#1-connect-the-database). Manually executed SQL may still appear pending in the CLI.
 
 The deployment tool uses Node 22 or later and Supabase CLI 3.8.0. In PowerShell, replace the example project reference, contact and site below. The first run checks the target, public API key, existing Vault entries, migrations and Auth configuration without applying changes.
 
@@ -15,16 +17,25 @@ $site = 'https://example.org/dayfold/'
 npm run deploy:cloud -- $ref $site
 ```
 
-For a first deployment, supply the contact only in the current terminal. The tool generates the VAPID pair and scheduler token in memory. It uses the CLI's Vault settings to store them, reuses existing keys on subsequent runs and stops on a partial or mismatched Vault setup. A pre-existing deployment using Edge Function secrets should follow the manual path below.
+For a first deployment, supply the contact only in the current terminal. Push services receive this value. Use an HTTPS support page on a domain with no credentials, custom port, query or fragment, or use a monitored address such as `mailto:admin@example.org`. The tool generates the VAPID pair and scheduler token in memory. It uses the CLI's Vault settings to store them, reuses existing keys on subsequent runs and stops on a partial or mismatched Vault setup. A pre-existing deployment using Edge Function secrets should follow the manual path below.
 
 ```powershell
-$env:DAYFOLD_VAPID_SUBJECT = 'mailto:admin@example.org'
+$env:DAYFOLD_VAPID_SUBJECT = 'https://example.org/support'
 npm run deploy:cloud -- $ref $site --apply
 ```
 
-This installs the migrations, configures exact sign-in URLs, enables confirmed email sign-in with one-time codes, replaces both email templates, deploys the worker, schedules Cron and invokes the dispatcher once. A due reminder can be delivered during the check. It checks the HTTP result, verifies that anonymous access is refused and prepares `config.js` and `sw.js` for publication. Review and publish those two files together. No privileged credential belongs in either file.
+This installs the migrations, configures exact sign-in URLs, enables confirmed email sign-in, deploys the worker, schedules Cron and invokes the dispatcher once. A due reminder can be delivered during the check. It checks the HTTP result, verifies that anonymous access is refused and prepares `config.js` and `sw.js` for publication. Review and publish those two files together. No privileged credential belongs in either file.
 
-**Account activation is separate.** The default email service is restricted to organization members. Configure [production SMTP](https://supabase.com/docs/guides/auth/auth-smtp) for other addresses. Sign in with an email code, [grant Premium](#manage-premium-access) to that verified account, then choose **Check access → Start sync**. Enable **Settings → Enable background alerts** on each device. Test with [the live verification steps](#4-verify). The deployment tool never grants Premium, subscribes devices or uploads local tasks.
+**Email links are the default.** The tool omits email templates unless you opt in to codes. With the default templates, open the sign-in link on the device and in the browser that requested it. The [built-in email service](https://supabase.com/docs/guides/auth/auth-smtp) only delivers to organization members. Free projects created on or after June 3, 2026 cannot edit [email templates](https://supabase.com/docs/guides/auth/auth-email-templates) while using that service.
+
+**Optional email codes.** Configure [custom SMTP](https://supabase.com/docs/guides/auth/auth-smtp) in the Dashboard before inviting other users. Once SMTP is working, you can add `--email-codes` to both commands to replace the Magic Link and Confirm Signup templates with [Dayfold's code template](templates/sign-in.html). The tool does not configure SMTP or test inbox delivery.
+
+```powershell
+npm run deploy:cloud -- $ref $site --email-codes
+npm run deploy:cloud -- $ref $site --email-codes --apply
+```
+
+**Account activation is separate.** Sign in, [grant Premium](#manage-premium-access) to that verified account, then choose **Check access → Start sync**. Enable **Settings → Enable background alerts** on each device. Test with [the live verification steps](#4-verify). The deployment tool never grants Premium, subscribes devices or uploads local tasks.
 
 Existing personal project settings take precedence over a new hosted default. To switch projects, sync or export your current planner first, sign out, then use the project controls in Dayfold Premium.
 
@@ -33,6 +44,8 @@ The following sections cover manual deployment and administration.
 ## 1. Connect the database
 
 Use an empty project or review the [migrations](migrations/) against a staging copy first. Use a current Supabase CLI that supports `--remote` and check the target in its output. [Supabase CLI reference](https://supabase.com/docs/reference/cli/supabase-db-push)
+
+If you ran migration files manually, compare `supabase migration list --remote=YOUR_PROJECT_REF` with the SQL actually applied. For each missing history entry, verify that the entire corresponding file ran successfully before using [migration repair](https://supabase.com/docs/reference/cli/supabase-migration-repair) to mark that version applied. Repair changes migration history only. Confirm the dry run lists only pending changes before pushing.
 
 ```sh
 supabase login
@@ -46,9 +59,9 @@ Keep the Data API enabled for `public`. Leave `dayfold_private` out of the expos
 ## 2. Configure sign-in
 
 1. Set the Auth Site URL to your HTTPS Dayfold URL. Allow the exact redirect paths people open, including any deployment subpath or `index.html`. For local development, run `npm start` and add [the local server](http://127.0.0.1:4173/) to the development project's redirects. The [upstream app](https://tejeshdevdas-py.github.io/dayfold/) uses the `/dayfold/` subpath. Only allow deployments you trust with sign-in credentials. [Redirect URL guidance](https://supabase.com/docs/guides/auth/redirect-urls)
-2. Enable email. For one-time codes, put `{{ .Token }}` in **both** the Magic link or OTP and Confirm signup templates. For email links, use the confirmation URL template and open each link in the same browser and device that requested it. Dayfold uses PKCE. Configure production SMTP before inviting users outside the project team. [Email codes](https://supabase.com/docs/guides/auth/auth-email-passwordless) · [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow) · [SMTP delivery](https://supabase.com/docs/guides/auth/auth-smtp)
+2. Enable email and require confirmation. Keep the default templates for email links. Open each link in the same browser and device that requested it. Dayfold uses PKCE. Configure custom SMTP before inviting users outside the project team. To switch to one-time codes after SMTP setup, put `{{ .Token }}` in **both** the Magic Link and Confirm Signup templates. [Email codes](https://supabase.com/docs/guides/auth/auth-email-passwordless) · [PKCE](https://supabase.com/docs/guides/auth/sessions/pkce-flow) · [SMTP delivery](https://supabase.com/docs/guides/auth/auth-smtp)
 3. If you want Google sign-in, configure the Google provider, register the callback URL shown by Supabase with Google, and set `google: true` in Dayfold. [Google provider setup](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
-4. In Dayfold's connection settings or [config.js](../config.js), set `url` to the Project URL `https://YOUR_PROJECT_REF.supabase.co` and `publishableKey` to the project's modern `sb_publishable_…` key. Legacy anon JWTs are unsupported. Leave `vapidKey` empty until push is ready. Redeploy the static client after changing its defaults and bump its service worker cache version.
+4. In Dayfold's connection settings or [config.js](../config.js), set `url` to the Project URL `https://YOUR_PROJECT_REF.supabase.co` and `publishableKey` to the project's modern `sb_publishable_…` key. When editing the file manually, replace the hosted site's URL check with your own redirect paths and remove `teamOnly` once external email delivery is configured. Legacy anon JWTs are unsupported. Leave `vapidKey` empty until push is ready. Redeploy the static client after changing its defaults and bump its service worker cache version.
 
 The [client's content security policy](../index.html) permits network connections to its own origin and `https://*.supabase.co`. Dayfold loads the bundled Auth client from the same origin. Use the standard hosted Project URL. Custom API domains and local Supabase endpoints require changing both the client URL checks and CSP.
 
@@ -85,7 +98,7 @@ Choose one method. Keep the same key pair across deployments. Changing the VAPID
 | Name | Value |
 | --- | --- |
 | `DAYFOLD_PROJECT_URL` | Project HTTPS URL without a trailing slash |
-| `DAYFOLD_VAPID_SUBJECT` | A monitored contact such as `mailto:admin@example.org` |
+| `DAYFOLD_VAPID_SUBJECT` | An HTTPS support page such as `https://example.org/support` or a monitored address such as `mailto:admin@example.org` |
 | `DATABASE_URL` | Owner connection URI for the same project, direct or session pooler, with an encoded password and no query string |
 | `DAYFOLD_DB_CA` | Optional PEM root certificate from the database settings when the issuer is not trusted locally |
 
@@ -103,7 +116,7 @@ The script generates keys, writes five Vault entries in one transaction and prin
 | `dayfold_cron_secret` | Random token |
 | `dayfold_vapid_public` | Public key |
 | `dayfold_vapid_private` | Private key |
-| `dayfold_vapid_subject` | Contact beginning with `mailto:` |
+| `dayfold_vapid_subject` | HTTPS support URL or monitored `mailto:` address |
 
 The worker can also use [Edge Function secrets](https://supabase.com/docs/guides/functions/secrets) instead of loading the keys from Vault. In that case keep `dayfold_project_url` and `dayfold_cron_secret` in Vault for Cron. Set all four uppercase equivalents of the last four rows together with `supabase secrets set --env-file PATH_TO_PRIVATE_FILE`. The Cron token must match in both places. Keep that file outside your site and source tree. Partial function configuration fails closed.
 

@@ -3,7 +3,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { parseTarget, deploy, publicKey, jsonRows } = require('../tools/provision.cjs');
+const { parseArgs, parseTarget, deploy, freshVault, publicKey, jsonRows } = require('../tools/provision.cjs');
 const ref = 'abcdefghijklmnopqrst',
   site = 'https://example.test/dayfold/';
 const target = parseTarget(ref, site);
@@ -69,26 +69,64 @@ function fixture() {
       }
       if (cmd.startsWith('config ')) {
         const { auth } = JSON.parse(fs.readFileSync(path.join(dir, 'supabase/config.jsonc'), 'utf8'));
+        assert.equal(auth.email.enable_signup, true);
         assert.equal(auth.email.enable_confirmations, true);
         assert.equal(auth.site_url, site);
         assert.deepEqual(auth.additional_redirect_urls, [site, site + 'index.html']);
-        assert.deepEqual(Object.keys(auth.email.template), ['magic_link', 'confirmation']);
-        assert.match(
-          fs.readFileSync(path.join(dir, auth.email.template.confirmation.content_path), 'utf8'),
-          /{{ .Token }}/,
-        );
+        if (opts.emailCodes) {
+          assert.deepEqual(Object.keys(auth.email.template), ['magic_link', 'confirmation']);
+          for (const template of Object.values(auth.email.template)) {
+            assert.equal(template.subject, 'Your Dayfold sign-in code');
+            assert.match(fs.readFileSync(path.join(dir, template.content_path), 'utf8'), /{{ \.Token }}/);
+          }
+        } else {
+          assert.equal(Object.hasOwn(auth.email, 'template'), false);
+          assert.equal(fs.existsSync(path.join(dir, 'supabase/templates')), false);
+        }
       }
       return '';
     },
   };
   return opts;
 }
-test('deployment preflight never runs a hosted write or generates keys', async () => {
+test('default preflight leaves email templates alone and never runs a hosted write or generates keys', async () => {
   const f = fixture();
   await deploy(target, false, f);
   assert.deepEqual(f.calls, ['db query', 'projects api-keys', 'db push', 'config diff']);
   assert.deepEqual(f.secrets, []);
   assert.deepEqual(f.writes, []);
+});
+test('email codes require an explicit flag and stage both templates for preview and apply', async () => {
+  assert.deepEqual(parseArgs([ref, site]), { target, apply: false, emailCodes: false });
+  assert.deepEqual(parseArgs([ref, site, '--apply']), { target, apply: true, emailCodes: false });
+  assert.throws(() => parseArgs([ref, site, '--email-code', '--apply']), /Usage/);
+  assert.throws(() => parseArgs([ref, site, '--apply', '--apply']), /Usage/);
+  for (const apply of [false, true]) {
+    const args = parseArgs([ref, site, '--email-codes', ...(apply ? ['--apply'] : [])]);
+    assert.deepEqual(args, { target, apply, emailCodes: true });
+    const f = fixture();
+    f.emailCodes = args.emailCodes;
+    await deploy(args.target, args.apply, f);
+    assert.ok(f.calls.includes('config diff'));
+    assert.equal(f.calls.includes('config push'), apply);
+    assert.equal(f.writes.length, Number(apply));
+  }
+});
+test('the Vault accepts a support URL or mailto address matching the worker contact policy', () => {
+  for (const subject of ['https://example.test/support', 'mailto:team@example.test'])
+    assert.equal(freshVault(target.url, subject).DAYFOLD_VAPID_SUBJECT, subject);
+  for (const subject of [
+    undefined,
+    'mailto:team',
+    'http://example.test/',
+    'https://localhost/',
+    'https://user:pass@example.test/',
+    'https://example.test:8080/',
+    'https://example.test/?q=1',
+    'https://example.test/#support',
+    'https://example.test/no spaces',
+  ])
+    assert.throws(() => freshVault(target.url, subject), /DAYFOLD_VAPID_SUBJECT/);
 });
 test('dedicated project setup preserves VAPID keys on rerun and only emits public settings', async () => {
   const f = fixture();
