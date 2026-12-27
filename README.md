@@ -9,7 +9,7 @@ A daily planner that runs in your browser and works offline. Collect loose tasks
 ## Start planning
 
 1. Open the app and explore the example tasks. Choose **Settings → Clear sample data** for a fresh planner. Any tasks you added or edited will stay.
-2. Press **N** to capture a task. Pick a project, date, optional time and deadline. Add notes, tags or a checklist.
+2. Press **N** to capture a task. Pick a project, date, optional time and deadline. Add a reminder, notes, tags or a checklist.
 3. Use **Today** for the day’s work. A task appears when its start date or deadline arrives, whichever comes first. Overdue work carries forward.
 4. Open **Upcoming** to see future plans, **Anytime** for available work or **Someday** for ideas. Search with **Ctrl K** or **⌘ K**.
 5. Check off tasks to move them to **Logbook**. Use **Undo** to reverse the last change. Deleted tasks stay in **Trash** until you remove them permanently.
@@ -18,9 +18,25 @@ Choose **View** to sort or filter a list. In manual order, drag within a section
 
 Daily, weekday, weekly and monthly repeats create the next occurrence when you complete a task. Missed intervals are skipped. A monthly task scheduled for the 31st uses the last available day of a short month and returns to the 31st when possible. Reopening an older completion keeps its successor intact. Use Undo immediately if the completion was accidental.
 
+## Reminders
+
+Give a task a date and time, then choose when to be reminded. Dayfold saves the time zone shown in the editor. While the planner is open, a reminder can appear inside the app. Choose **Settings → Allow notifications** for browser alerts on supported devices. Sleeping devices and suspended tabs can delay alerts.
+
+For alerts when Dayfold is closed, choose **Settings → Export calendar** and import the file into a calendar with alerts enabled. This copies future reminders once. Later edits and new occurrences need a new export. With a configured [Web Push worker](supabase/README.md), you can instead choose **Enable background alerts** on each supported device.
+
+## Optional sync
+
+The public app starts in local mode. It includes no shared account service. To sync your own devices, [set up a Supabase project](supabase/README.md) once, then use **Settings → Set up sync** in each browser. Enter only the public settings of a project you trust. Sign in by email or use Google if enabled by the project owner.
+
+Signing in lets you review the next step. **Start sync** copies your tasks and projects to an empty account and leaves untouched examples behind. **Open cloud planner** opens an existing account in its own workspace. Your original local planner stays separate and reappears when you sign out.
+
+You can work offline after connecting. Dayfold checks for changes when you reconnect, return to the app or choose **Sync now**, and once a minute while running. Independent changes merge automatically. If both devices change the same item, review the conflicts and save a copy of pending edits before choosing which version to keep. Wait for **Synced** before signing out or clearing browser data.
+
 ## Your data
 
-Tasks and projects live in this browser’s local storage. Dayfold has no account, analytics, sync server or background reminder service. Task times are planning labels. The app caches its files after a successful visit on HTTPS or localhost. Browser settings and available storage can affect offline access.
+Dayfold keeps planner snapshots in local storage and uses IndexedDB for sync checkpoints and reminder receipts. There are no analytics. The app caches its files after a successful visit on HTTPS or localhost. Browser settings and available storage can affect offline access.
+
+If you connect a project, it handles authentication and stores the planner you agree to sync. Project administrators can read that data. Background alerts also register a device subscription. Notification text can appear on a lock screen. A normal sign-out removes the account copy from this browser. If another tab saves during sign-out, Dayfold keeps the changed copy for your next sign-in.
 
 **Keep a backup.** Clearing site data, losing access to this browser profile or ending a private browsing session can remove the planner. In **Settings**, choose **Export backup**. Use **Import backup** on another device or origin to restore it. Import validates the file and asks before replacing the current planner. Undo history is local to the open tab.
 
@@ -57,13 +73,16 @@ Open [127.0.0.1:4173](http://127.0.0.1:4173/). The server binds to loopback and 
 npm ci --ignore-scripts
 npx playwright install chromium firefox webkit
 npm test
+npm run test:database
 npm run test:browser
+npm run test:cloud
+npm run test:alerts
 npm run test:accessibility
 npm run test:endurance
 ```
 
-Set `BROWSER` to `firefox` or `webkit` for another browser suite. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to use that installed browser for Chromium tests. See [Contributing](CONTRIBUTING.md) for the application layout, testing and deployment.
+Set `BROWSER` to `firefox` or `webkit` for another browser or sync suite. Set `BROWSER_CHANNEL` to `chrome` or `msedge` to use that installed browser for Chromium tests. The database and two-device tests run the migrations in PGlite. They simulate the hosted API and email provider. The alert tests simulate notification delivery. See [Contributing](CONTRIBUTING.md) for the application layout and [cloud setup](supabase/README.md) for worker tests and deployment.
 
 ## License
 
-Dayfold code, illustrations and icons use the [MIT license](LICENSE). The bundled Inter typeface uses the [SIL Open Font License 1.1](INTER-LICENSE.txt). Dayfold is independent of Cultured Code and has no access to Things accounts or data.
+Dayfold code, illustrations and icons use the [MIT license](LICENSE). The bundled Inter typeface uses the [SIL Open Font License 1.1](INTER-LICENSE.txt). The bundled sign-in client includes [third-party license notices](vendor/AUTH-LICENSE.txt). Dayfold is independent of Cultured Code and has no access to Things accounts or data.

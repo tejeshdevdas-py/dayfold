@@ -52,8 +52,10 @@ test('Keyboard navigation, responsive layout and accessibility', async (t) => {
   await page.keyboard.press('Escape');
   await page.locator('[data-action=settings]').click();
   await t.test('Settings', () => audit('Settings'));
+  await page.locator('#account-card [data-action=account]').click();
+  await t.test('Set up sync', () => audit('Connection settings'));
   await page.keyboard.press('Escape');
-  for (const width of [1440, 1024, 768, 390, 320]) {
+  for (const width of [1440, 1024, 768, 390, 375, 360, 320]) {
     await page.setViewportSize({ width, height: 800 });
     await page.waitForFunction(
       () => document.querySelector('#side').inert === matchMedia('(max-width:760px)').matches,
@@ -62,6 +64,10 @@ test('Keyboard navigation, responsive layout and accessibility', async (t) => {
       await layout();
       await page.locator('.task').first().click();
       await layout();
+      if (width <= 390) {
+        const save = await page.locator('#task-form button[type=submit]').boundingBox();
+        assert.ok(save && save.y + save.height <= 800, 'Save button is in view');
+      }
       await page.keyboard.press('Escape');
     });
   }

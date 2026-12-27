@@ -1,0 +1,116 @@
+import { timingSafeEqual } from "node:crypto";
+import { generateRequestDetails } from "npm:web-push@4.0.0";
+
+type Config = {
+  secret: string;
+  subject: string;
+  privateKey: string;
+  publicKey: string;
+};
+
+type Job = {
+  lease: string;
+  subscription: { endpoint: string; keys: { p256dh: string; auth: string } };
+  payload: { id: string; title: string; at: number };
+};
+
+type Outcome = "sent" | "expired" | "retry" | "discard";
+type RPC = (name: string, args?: Record<string, unknown>) => Promise<unknown>;
+type Environment = (key: string) => string | undefined;
+type Transport = (url: string, init: RequestInit) => Promise<Response>;
+
+const encoder = new TextEncoder();
+const secretFormat = /^[a-f0-9]{64}$/;
+const endpointPattern =
+  /^https:\/\/(fcm\.googleapis\.com\/(fcm\/send|wp)|updates\.push\.services\.mozilla\.com\/wpush\/v[12]|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)\/[a-zA-Z0-9_~%/:?&+=-]+$/;
+
+async function settings(env: Environment, rpc: RPC): Promise<Config> {
+  const local = {
+    secret: env("DAYFOLD_CRON_SECRET"),
+    subject: env("DAYFOLD_VAPID_SUBJECT"),
+    privateKey: env("DAYFOLD_VAPID_PRIVATE"),
+    publicKey: env("DAYFOLD_VAPID_PUBLIC"),
+  };
+  // Treat partial configuration as an error rather than mixing key pairs.
+  const config = Object.values(local).some(Boolean)
+    ? local
+    : await rpc("dayfold_worker_config") as Config;
+  if (
+    !config.secret || !secretFormat.test(config.secret) ||
+    !config.subject || !/^mailto:[^\s@]+@[^\s@]+$/.test(config.subject) ||
+    !config.privateKey || !/^[\w-]{43}$/.test(config.privateKey) ||
+    !config.publicKey || !/^B[\w-]{86}$/.test(config.publicKey)
+  ) {
+    throw new Error("Missing configuration");
+  }
+  return config as Config;
+}
+
+async function deliver(job: Job, config: Config, send: Transport): Promise<Outcome> {
+  const url = job.subscription.endpoint;
+  const ttl = Math.ceil((job.payload.at + 15 * 60_000 - Date.now()) / 1000);
+  // Check again at the actual network boundary. Refuse URL normalization,
+  // credentials, alternate ports, redirects and caller-selected hosts.
+  if (
+    ttl <= 0 || ttl > 900 || url.length > 2048 || !endpointPattern.test(url) ||
+    new URL(url).href !== url
+  ) return "discard";
+  try {
+    const { subject, publicKey, privateKey } = config;
+    const message = generateRequestDetails(job.subscription, JSON.stringify(job.payload), {
+      TTL: ttl,
+      urgency: "high",
+      vapidDetails: { subject, publicKey, privateKey },
+    });
+    const response = await send(url, {
+      method: "POST",
+      headers: message.headers,
+      body: new Uint8Array(message.body),
+      redirect: "error",
+      signal: AbortSignal.timeout(6000),
+    });
+    await response.body?.cancel();
+    if (response.ok) return "sent";
+    if (response.status === 404 || response.status === 410) return "expired";
+    if ([400, 413].includes(response.status)) return "discard";
+  } catch {
+    // Network exceptions and provider responses can contain endpoint tokens.
+    // Retry through the bounded queue without logging them.
+  }
+  return "retry";
+}
+
+export async function run(
+  req: Request,
+  env: Environment,
+  rpc: RPC,
+  send: Transport,
+): Promise<Response> {
+  if (req.method !== "POST") return new Response(null, { status: 405 });
+  const token = req.headers.get("authorization")?.match(/^Bearer ([a-f0-9]{64})$/)?.[1];
+  if (!token) return new Response(null, { status: 401 });
+  try {
+    const config = await settings(env, rpc);
+    if (!timingSafeEqual(encoder.encode(token), encoder.encode(config.secret))) {
+      return new Response(null, { status: 401 });
+    }
+    // Neither destinations nor messages come from the HTTP request.
+    const jobs = await rpc("dayfold_claim") as Job[];
+    const results: { lease: string; outcome: Outcome }[] = [];
+    for (let i = 0; i < jobs.length; i += 6) {
+      await Promise.all(
+        jobs.slice(i, i + 6).map(async (job) => {
+          results.push({ lease: job.lease, outcome: await deliver(job, config, send) });
+        }),
+      );
+    }
+    if (results.length) await rpc("dayfold_finish", { results });
+    return Response.json({
+      processed: results.length,
+      sent: results.filter((r) => r.outcome === "sent").length,
+      retry: results.filter((r) => r.outcome === "retry").length,
+    });
+  } catch {
+    return new Response("Worker unavailable", { status: 503 });
+  }
+}

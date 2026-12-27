@@ -6,6 +6,8 @@
   const monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   const datePattern = /^(?!0000)\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
   const repeats = ['none', 'daily', 'weekdays', 'weekly', 'monthly'];
+  const reminderMinutes = Object.freeze([0, 5, 10, 15, 30, 60, 120, 1440]);
+  const knownZones = new Set();
   const buckets = ['inbox', 'anytime', 'someday'];
   const pad = (n) => String(n).padStart(2, '0');
 
@@ -76,6 +78,20 @@
     return labels.length === 1 ? labels : [...new Set(labels)];
   }
 
+  function isTimeZone(zone) {
+    // Intl also accepts numeric offsets in newer browsers. Only use named
+    // zones so repeating tasks follow the local clock across DST changes.
+    if (typeof zone !== 'string' || !/^[A-Za-z][A-Za-z0-9._+/-]{0,127}$/.test(zone)) return false;
+    if (knownZones.has(zone)) return true;
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: zone });
+      if (knownZones.size < 512) knownZones.add(zone);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   // A new draft may have a blank title. Saved tasks must have an ID and title.
   function task(fields = {}) {
     check(record(fields), 'task');
@@ -89,6 +105,8 @@
       when = 'inbox',
       evening = false,
       time = '',
+      reminder = null,
+      timeZone = '',
       deadline = '',
       repeat = 'none',
       completed = '',
@@ -103,6 +121,9 @@
     check(completed === '' || isDate(completed), 'completion date');
     check(deleted === '' || isDate(deleted), 'deletion date');
     check(typeof time === 'string' && (time === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(time)), 'time');
+    check(reminder === null || reminderMinutes.includes(reminder), 'reminder');
+    const enabled = scheduled && time !== '' && reminder !== null;
+    check((!enabled && timeZone === '') || isTimeZone(timeZone), 'reminder time zone');
     check(repeats.includes(repeat), 'repeat interval');
     check(Number.isInteger(monthDay) && monthDay >= 0 && monthDay <= 31, 'monthly repeat day');
     check(Array.isArray(tags) && tags.length <= 100, 'tags');
@@ -124,6 +145,8 @@
       when: when === 'inbox' && projectId ? 'anytime' : when,
       evening: flag(evening, 'evening status'),
       time,
+      reminder: enabled ? reminder : null,
+      timeZone: enabled ? timeZone : '',
       deadline,
       repeat: scheduled ? repeat : 'none',
       completed,
@@ -169,6 +192,8 @@
       check(!clean.projectId || projectIds.has(clean.projectId), 'project reference');
       check(clean.nextId !== clean.id, 'recurrence reference');
       check(item.repeat === undefined || item.repeat === clean.repeat, 'unscheduled repetition');
+      check(item.reminder === undefined || item.reminder === clean.reminder, 'unscheduled reminder');
+      check(item.timeZone === undefined || item.timeZone === clean.timeZone, 'unused reminder time zone');
       return clean;
     });
 
@@ -300,7 +325,17 @@
     return { ...state, tasks };
   }
 
-  const api = Object.freeze({ today, isDate, addDays, task, validate, list, toggle });
+  const api = Object.freeze({
+    today,
+    isDate,
+    addDays,
+    task,
+    validate,
+    list,
+    toggle,
+    reminderMinutes,
+    isTimeZone,
+  });
   globalThis.DayModel = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })();

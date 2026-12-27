@@ -1,0 +1,5 @@
+project_id = "dayfold"
+
+[functions.dayfold-reminders]
+# The handler checks a dedicated high-entropy secret sent only by Cron.
+verify_jwt = false

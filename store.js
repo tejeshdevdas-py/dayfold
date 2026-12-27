@@ -2,13 +2,13 @@
 (function () {
   'use strict';
 
-  const key = 'dayfold.v1';
+  const guestKey = 'dayfold.v1';
 
   function failure(code, message, cause) {
     return Object.assign(new Error(message, { cause }), { code });
   }
 
-  function create(storage, validate) {
+  function create(storage, validate, key = guestKey) {
     let snapshot = null;
     let damaged;
 

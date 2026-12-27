@@ -1,7 +1,8 @@
 'use strict';
 
 // Bump for every release that changes the application shell.
-const VERSION = '1.0.0';
+const VERSION = '2.0.0';
+if (typeof importScripts === 'function') importScripts('./reminders.js', './push.js');
 const SCOPE = self.registration.scope;
 const PREFIX = 'dayfold:' + encodeURIComponent(SCOPE) + ':';
 const CACHE = PREFIX + VERSION;
@@ -13,6 +14,14 @@ const ASSETS = new Set(
     'inter.woff2',
     'model.js',
     'store.js',
+    'config.js',
+    'sync.js',
+    'cloud.js',
+    'preferences.js',
+    'reminders.js',
+    'calendar.js',
+    'push.js',
+    'vendor/auth.js',
     'icons.js',
     'seed.js',
     'app.js',

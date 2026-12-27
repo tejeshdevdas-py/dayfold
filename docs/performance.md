@@ -2,7 +2,7 @@
 
 Dayfold indexes tasks and projects once per saved snapshot. It also caches view membership and date formatters, limits initial rendering and appends tasks as they approach the viewport. Search scans an index of all active and completed tasks, including rows that have yet to render.
 
-## 100 rendering configurations
+## 100 rendering configurations in version 1.0
 
 [Raw trials](tuning.jsonl) cover all combinations of five initial list sizes, five scroll batch sizes and four search result sizes. Each configuration ran three times. The five lowest median scores ran nine more times each. The selected configuration, iteration 92, starts with 32 tasks and adds 16 at a time. Search displays 12 results before offering more.
 
@@ -22,6 +22,10 @@ A separate nine-run check compared the selected configuration with the earlier b
 | Locate the final task by title | 1.0 ms | 0.4 ms |
 
 The earlier build had already paid the cost of constructing every row on view entry. The separate append measurements show the cost of reaching deeper rows with the new implementation. The last two records in the [trial log](tuning.jsonl) describe the preselection settings and the earlier build during tuning. [The follow-up log](verification.jsonl) records the table above.
+
+## Version 2.0 check
+
+The [second 100-configuration run](tuning-v2.jsonl) used the same 1,200-task workload with the reminder and account controls installed. The existing settings scored 28.7 ms in the final nine trials. The five shortlisted alternatives scored 34.3 to 46.5 ms on retest, so the existing settings stayed in place. The final median was 4.9 ms to switch to Anytime and 8.6 ms to open search. These are local interaction times. They do not measure cloud latency. The two versions were measured separately and machine load varied during the experiment.
 
 ## Repeat the experiment
 

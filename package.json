@@ -1,6 +1,6 @@
 {
   "name": "dayfold-planner",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "A local-first daily planner for tasks, checklists and projects",
   "license": "MIT",
   "private": true,
@@ -8,15 +8,23 @@
   "homepage": "https://tejeshdevdas-py.github.io/dayfold/",
   "scripts": {
     "start": "node tools/serve.cjs",
+    "build:auth": "node tools/build-auth.cjs",
     "test": "node --test tests/*.test.cjs",
     "test:browser": "node tests/browser.cjs",
     "test:accessibility": "node tests/accessibility.cjs",
     "test:endurance": "node tests/endurance.cjs",
+    "test:cloud": "node tests/cloud-browser.cjs && node tests/sync-browser.cjs",
+    "test:alerts": "node tests/alerts-browser.cjs",
+    "test:database": "node tests/database.cjs",
     "benchmark": "node tools/model-benchmark.cjs",
     "tune": "node tools/tune.cjs"
   },
   "engines": { "node": ">=22" },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "@supabase/auth-js": "2.121.0",
+    "esbuild": "0.28.2",
+    "tslib": "2.8.1",
     "axe-core": "4.14.1",
     "playwright": "1.62.1"
   }

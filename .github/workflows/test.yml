@@ -16,10 +16,28 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts
+      - run: npm run build:auth && git diff --exit-code -- vendor/
       - run: npm test
+      - run: npm run test:database
       - run: npx playwright install --with-deps chromium firefox webkit
       - run: npm run test:accessibility
       - run: npm run test:browser
+      - run: npm run test:cloud
+      - run: npm run test:alerts
       - run: npm run test:endurance
       - run: BROWSER=firefox npm run test:browser
       - run: BROWSER=webkit npm run test:browser
+      - run: BROWSER=firefox npm run test:cloud
+      - run: BROWSER=webkit npm run test:cloud
+  reminders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - run: deno check --config supabase/deno.json supabase/functions/dayfold-reminders/index.ts supabase/setup.ts
+      - run: deno test --config supabase/deno.json --allow-env supabase/tests/worker_test.ts

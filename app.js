@@ -11,6 +11,32 @@
     modal = $('#modal'),
     toast = $('#toast');
   const mobile = matchMedia('(max-width: 760px)');
+  let cloud,
+    preferences,
+    unwatch,
+    toastTask,
+    historyScope,
+    pendingTask = location.hash.match(/^#task=([a-zA-Z0-9_-]{1,128})$/)?.[1];
+  let loadingAccount = true;
+  const reminders = DayReminders.create({
+    onDue: ({ id, title }) => {
+      toastTask = id;
+      notify('Reminder · ' + title, 'open-reminder', 'Open');
+    },
+    onOpen: (id) => {
+      pendingTask = id;
+      openReminder();
+    },
+  });
+  function openReminder() {
+    if (loadingAccount || !pendingTask || modal.open || !state) return;
+    const task = byId(pendingTask);
+    if (!task || task.deleted) return;
+    pendingTask = null;
+    if (location.hash.startsWith('#task='))
+      history.replaceState(history.state, '', location.pathname + location.search);
+    editTask(task);
+  }
   const labels = {
     today: 'Today',
     inbox: 'Inbox',
@@ -172,6 +198,7 @@
   }
   function save(next, message, record = true) {
     try {
+      if (cloud?.current().signingOut) throw new Error('Wait for sign-out to finish before making edits.');
       const fresh = db.save(next);
       if (record) {
         undo.push(state);
@@ -180,6 +207,7 @@
       }
       state = fresh;
       render();
+      cloud?.afterEdit();
       if (message) notify(message, record ? 'undo' : null, 'Undo');
       return true;
     } catch (e) {
@@ -219,16 +247,43 @@
       blocked(e);
     }
   }
-  function start() {
+  function useSource(key) {
+    const switching = db?.key !== (key || 'dayfold.v1');
+    if (!switching) {
+      state = db.load() || initial();
+      undo = [];
+      redo = [];
+      changed = false;
+      render();
+      openReminder();
+      return;
+    }
+    if (db) {
+      lastMessage?.();
+      toastTask = null;
+      if (!location.hash.startsWith('#task=')) pendingTask = null;
+    }
+    historyScope = M.task().id;
+    if (dialogKind === 'editor' || dialogKind === 'project-form' || dialogKind === 'search')
+      closeDialog(true);
+    unwatch?.();
+    reminders.update(null);
     try {
-      db = DayStore.create(window.localStorage, M.validate);
-      state = db.load() || db.save(examplePlanner(date));
+      db = DayStore.create(window.localStorage, M.validate, key || undefined);
+      state = db.load() || (key ? initial() : db.save(examplePlanner(date)));
     } catch (e) {
       blocked(e);
       return;
     }
-    db.watch(window, () => {
-      if (modal.open) {
+    undo = [];
+    redo = [];
+    changed = false;
+    filter = '';
+    sort = 'manual';
+    view = 'today';
+    visibleRows = batch.first;
+    unwatch = db.watch(window, () => {
+      if (['editor', 'project-form', 'search'].includes(dialogKind)) {
         changed = true;
         report(
           new Error('Changes in another tab. Copy any unsaved text, then close this window to reload.'),
@@ -236,11 +291,46 @@
       } else refresh();
     });
     render();
+    openReminder();
+  }
+  function start() {
+    cloud = DayCloud.create({
+      source: useSource,
+      busy: () => ['editor', 'project-form', 'search'].includes(dialogKind),
+      onUpdate: (info) => preferences.update(info),
+      onNotice: (message) => {
+        if (!modal.open) notify(message, 'account', 'Review');
+      },
+    });
+    preferences = DayPreferences.create({
+      cloud,
+      modal,
+      openDialog,
+      closeDialog,
+      notify,
+      report,
+      download,
+      settings,
+      button,
+      h,
+      read: () => state,
+    });
+    useSource(null);
+    if (state)
+      cloud
+        .start()
+        .catch(report)
+        .finally(() => {
+          loadingAccount = false;
+          reminders.update(state);
+          openReminder();
+        });
   }
   function blocked(error) {
     damaged = error.raw;
     pop.hidePopover();
     modal.close();
+    reminders.update(null);
     state = null;
     document.body.classList.add('blocked');
     main.innerHTML = `<section class="recovery"><img src="./mark.svg" alt="" width="44"><h1>Dayfold</h1><p>${h(error.code ? error.message : 'Allow site storage to open your planner.')}</p>
@@ -280,7 +370,7 @@
        }</section>`
      : ''
  }</nav>
- <div class="side-foot">${page('trash')}<div>${button('settings', 'Settings', 'gear', 'nav')}${ib('help', 'Keyboard shortcuts', 'help', '', 19)}</div></div>`;
+ <div class="side-foot"><div id="account-indicator">${preferences.indicator()}</div>${page('trash')}<div>${button('settings', 'Settings', 'gear', 'nav')}${ib('help', 'Keyboard shortcuts', 'help', '', 19)}</div></div>`;
     side.querySelector('.side-scroll').scrollTop = scroll;
     syncPanel();
   }
@@ -297,7 +387,7 @@
     visibleRows = batch.first;
     pop.hidePopover();
     document.body.classList.remove('expanded');
-    if (view !== next && addHistory) history.pushState({ dayfold: next }, '');
+    if (view !== next && addHistory) history.pushState({ dayfold: next, historyScope }, '');
     view = next;
     filter = '';
     sort = 'manual';
@@ -312,6 +402,9 @@
     const detail = (name, label, cls = '') =>
       `<span class="detail ${cls}">${icon(name, 15)}${h(label)}</span>`;
     const flags = [
+      t.reminder != null
+        ? '<span class="reminder-flag" title="Reminder set">' + icon('bell', 15) + '</span>'
+        : '',
       t.notes ? '<span class="has-note" title="Notes">' + icon('note', 15) + '</span>' : '',
       t.checklist.length ? detail('list', done + '/' + t.checklist.length) : '',
       t.repeat !== 'none' ? '<span title="Repeats ' + t.repeat + '">' + icon('repeat', 15) + '</span>' : '',
@@ -479,6 +572,7 @@
   }
   function render() {
     if (!state) return;
+    if (!loadingAccount && indexed !== state) reminders.update(state);
     indexSnapshot();
     pop.hidePopover();
     const project = view.startsWith('project:') ? proj(view.slice(8)) : null,
@@ -632,7 +726,7 @@
     baseline = signature();
   }
   function signature() {
-    const form = modal.querySelector('form');
+    const form = modal.querySelector('#task-form, #project-form');
     return form ? JSON.stringify([...new FormData(form)]) : '';
   }
   function dirty() {
@@ -647,6 +741,8 @@
     draft = null;
     if (changed) refresh();
     tick();
+    cloud?.onClose();
+    if (pendingTask) queueMicrotask(openReminder);
     return true;
   }
   const footer = (label, actions = '') =>
@@ -720,7 +816,11 @@
  <label><span>${icon('flag', 15)} Deadline</span><input ${dateInput} name="deadline" value="${t.deadline}"></label>
  <label><span>${icon('clock', 15)} Time</span><input type="time" name="time" value="${t.time}"></label>
  <label><span>${icon('repeat', 15)} Repeat</span><select name="repeat">${repeats}</select></label>
- <label><span>${icon('tag', 15)} Tags</span><input name="tags" type="text" list="tag-suggestions" value="${h(t.tags.join(', '))}" placeholder="Comma separated"></label>
+ <label><span>${icon('tag', 15)} Tags</span><input name="tags" type="text" list="tag-suggestions" value="${h(t.tags.join(', '))}" placeholder="Work, errands"></label>
+ <div class="alert-config">
+ <label><span>${icon('bell', 15)} Reminder</span>
+ <select name="reminder" aria-describedby="reminder-hint">${option('', 'Off', t.reminder == null ? '' : String(t.reminder))}${M.reminderMinutes.map((n) => option(String(n), n === 0 ? 'At task time' : n === 1440 ? '1 day before' : n === 120 ? '2 hours before' : n === 60 ? '1 hour before' : n + ' min before', String(t.reminder))).join('')}</select></label>
+ <p id="reminder-hint"></p></div>
  <datalist id="tag-suggestions">${tags()
    .map((t) => option(t, t))
    .join('')}</datalist>
@@ -743,6 +843,16 @@
     f.day.required = chosen;
     f.evening.closest('label').hidden = !scheduled;
     f.evening.disabled = !scheduled;
+    const ready = scheduled && !!f.time.value;
+    f.reminder.disabled = !ready;
+    const timeZone = draft.timeZone || DayReminders.zone();
+    $('#reminder-hint').textContent = !ready
+      ? 'Set a date and time to enable reminders.'
+      : timeZone +
+        ' · ' +
+        (cloud.current().pushEnabled
+          ? 'Background alerts on this device.'
+          : 'Open Dayfold for alerts. More options in Settings.');
     f.repeat.disabled = !scheduled || !!draft.nextId;
     f.repeat.title = !scheduled
       ? 'Choose a date to repeat this task'
@@ -774,6 +884,8 @@
       checklist,
       when,
       time: f.time.value,
+      reminder: f.reminder.disabled || !f.reminder.value ? null : Number(f.reminder.value),
+      timeZone: f.reminder.disabled || !f.reminder.value ? '' : draft.timeZone || DayReminders.zone(),
       evening: M.isDate(when) && f.evening.checked,
       deadline: f.deadline.value,
       repeat: f.repeat.value,
@@ -912,11 +1024,13 @@
       'settings',
       'Settings',
       `
- <section><h3>Local data</h3><p>This planner is stored in this browser on this device. Clearing site data removes it. Download a backup to transfer or restore it.</p>
+ <section id="account-card">${preferences.accountCard()}</section>
+ <section id="alerts-card">${preferences.alertsCard()}</section>
+ <section><h3>Backups</h3><p>Keep a copy of the current planner. Import replaces its tasks and projects.</p>
  <div class="actions">${button('export', 'Export backup', 'download', 'secondary')}${button('import', 'Import backup', 'upload', 'secondary')}</div>
  <input id="import" type="file" accept=".json,application/json" hidden></section>
  ${samples ? `<section><h3>Sample planner</h3><p>Remove the example tasks and unused sample projects. Tasks you created or edited will stay.</p>${button('remove-samples', 'Clear sample data', 'trash', 'secondary danger')}</section>` : ''}
- <section><h3>Dayfold 1.0</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
+ <section><h3>Dayfold 2.0</h3><p>Open source · MIT license</p>${button('help', 'Keyboard shortcuts', 'help', 'link')}</section>`,
     );
   }
   function help() {
@@ -942,13 +1056,18 @@
   }
   function download(raw, name) {
     const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([raw], { type: 'application/json' }));
-    link.download = 'dayfold-' + name + '-' + date + '.json';
+    const calendar = name === 'reminders';
+    link.href = URL.createObjectURL(
+      new Blob([raw], { type: calendar ? 'text/calendar;charset=utf-8' : 'application/json' }),
+    );
+    link.download = 'dayfold-' + name + '-' + date + (calendar ? '.ics' : '.json');
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   }
   async function loadBackup(file) {
     if (!file) return;
+    const originalDB = db,
+      originalState = state;
     if (file.size > 15 * 1024 * 1024) throw new Error('This backup exceeds 15 MB.');
     let incoming;
     try {
@@ -957,6 +1076,8 @@
       throw new Error('This file is not a valid Dayfold backup. Your planner is unchanged.');
     }
     if (!modal.open || dialogKind !== 'settings' || changed) return;
+    if (db !== originalDB || state !== originalState)
+      throw new Error('Your planner changed during import. Review it before trying again.');
     if (
       confirm(
         'Replace this planner with ' +
@@ -1014,10 +1135,18 @@
       case 'recover':
         if (
           confirm(
-            'Permanently replace unreadable data with an empty planner? Download the saved data first.',
+            db.key === 'dayfold.v1'
+              ? 'Permanently replace unreadable data with an empty planner? Download the saved data first.'
+              : 'Remove this damaged device copy and request a fresh cloud download? Download the damaged data first.',
           )
         ) {
-          db.recover(damaged, initial());
+          if (db.key === 'dayfold.v1') db.recover(damaged, initial());
+          else {
+            if (localStorage.getItem(db.key) !== damaged)
+              throw new Error('This planner has changed. Reload first.');
+            localStorage.removeItem(db.key + '.linked');
+            localStorage.removeItem(db.key);
+          }
           location.reload();
         }
         break;
@@ -1180,6 +1309,11 @@
       case 'settings':
         settings();
         break;
+      case 'open-reminder':
+        if (modal.open && !closeDialog()) break;
+        pendingTask = toastTask;
+        openReminder();
+        break;
       case 'help':
         help();
         break;
@@ -1196,6 +1330,8 @@
       case 'redo':
         historyStep(a === 'undo');
         break;
+      default:
+        preferences?.action(el).catch(report);
     }
   }
   const writes = new Set([
@@ -1251,6 +1387,10 @@
   });
   modal.addEventListener('submit', (e) => {
     e.preventDefault();
+    if (e.target.matches('[data-account-form]')) {
+      preferences.submit(e.target).catch(report);
+      return;
+    }
     write(() => {
       if (!e.target.isConnected) return;
       if (e.target.id === 'task-form') saveTask(e.target);
@@ -1259,12 +1399,14 @@
   });
   modal.addEventListener('input', (e) => {
     if (e.target.id === 'query') results(e.target.value);
+    if (e.target.name === 'time') updateFields('time');
   });
   modal.addEventListener('change', (e) => {
     if (e.target.id === 'import') {
       loadBackup(e.target.files[0]).catch(report);
       e.target.value = '';
-    } else if (['when', 'projectId'].includes(e.target.name)) updateFields(e.target.name);
+    } else if (['when', 'projectId', 'time', 'reminder'].includes(e.target.name))
+      updateFields(e.target.name);
   });
   function cycle(e, buttons) {
     if (!buttons.length) return;
@@ -1389,10 +1531,10 @@
   window.addEventListener('popstate', (event) => {
     if (!state) return;
     if (modal.open && !closeDialog()) {
-      history.pushState({ dayfold: view }, '');
+      history.pushState({ dayfold: view, historyScope }, '');
       return;
     }
-    go(event.state?.dayfold || 'today', false);
+    go(event.state?.historyScope === historyScope ? event.state.dayfold : 'today', false);
   });
   if (location.protocol === 'https:' || location.protocol === 'http:') {
     const link = document.createElement('link');
